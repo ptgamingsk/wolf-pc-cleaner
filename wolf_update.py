@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 from urllib.request import Request, urlopen, HTTPRedirectHandler, build_opener
 from urllib.error import HTTPError
 
-VERSION = '1.3.0'
+VERSION = '1.2.0'
 REPO = 'ptgamingsk/wolf-pc-cleaner'
 BASE = f'https://github.com/{REPO}/releases'
 ASSET = 'WOLF-PC-Cleaner.exe'
