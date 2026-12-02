@@ -1,0 +1,19 @@
+PTGamingSK – WOLF PC Cleaner 1.2.0
+
+1. Rozbaľ ZIP do samostatného zapisovateľného priečinka.
+2. Spusti Vytvor_EXE.bat. Výsledok: dist\WOLF PC Cleaner.exe.
+3. EXE spúšťaj bez administrátorských práv. Pri štarte kontroluje GitHub.
+
+AKTUALIZAČNÝ KANÁL (zatiaľ nie je vytvorený týmto balíkom)
+https://github.com/ptgamingsk/wolf-pc-cleaner
+Potrebuje verejný samostatný repozitár a GitHub Release (nie draft/prerelease).
+Pri ďalších vydaniach zmeň VERSION v wolf_update.py a zobrazenú verziu v .pyw,
+vytvor EXE a spusti Priprav_aktualizaciu.bat. Vytvor release s tagom vX.Y.Z,
+prilož oba súbory z release\vX.Y.Z: WOLF-PC-Cleaner.exe a wolf-update.json.
+Aktualizácia sa ponúkne len v prípade vyššieho čísla verzie. SHA-256 a veľkosť
+sa overia pred výmenou. Kontrolný súčet nie je digitálny podpis vydavateľa;
+bezpečnosť závisí aj od ochrany účtu GitHub. Odporúča sa 2FA.
+Pri úspešnej výmene ostane pôvodný EXE ako .exe.previous. Ak je potrebný
+ručný návrat, zavri aplikáciu a premenuj zálohu na pôvodný názov EXE.
+Pri chybe výmeny sa zobrazí upozornenie a podľa možnosti vytvorí .update-error.txt.
+Windows EXE a reštart je nutné otestovať na Windows. ZIP neobsahuje hotové EXE.
