@@ -1,17 +1,33 @@
-# WOLF PC Cleaner – PTGamingSK WOLF EDITION
+# WOLF PC Cleaner
 
-Slovenský nástroj na analýzu úložiska a čistenie vybraných dočasných súborov. Verzia 1.2.0. Windows x64, bez administrátorských práv. Pred čistením zatvorte hry a prehliadače; schválené súbory sa odstraňujú natrvalo. Nejde o digitálne podpísaný program.
+**PTGamingSK – WOLF EDITION**
 
-## Prvé vydanie
+WOLF PC Cleaner je slovenská aplikácia pre Windows, ktorá pomáha uvoľniť miesto na disku a odstrániť vybrané nepotrebné súbory.
 
-1. Vytvorte verejný repozitár `ptgamingsk/wolf-pc-cleaner`.
-2. Nahrajte zdrojové súbory a `.github/workflows/windows-release.yml` (pri použití webu GitHub možno vytvoriť workflow samostatne cez Create new file s celou cestou).
-3. V Actions → Windows EXE → Run workflow spustite zostavenie s `release_draft` zapnutým. Ak workflow nemá oprávnenia na vytvorenie vydania, skontrolujte nastavenia Actions alebo vytvorte draft ručne s oboma súbormi z artefaktu.
-4. Z draftu alebo Actions artefaktu stiahnite EXE a otestujte ho na Windows 11 bez práv správcu. Pred verejným vydaním overte analýzu, čistenie na testovacích súboroch a aktualizácie. Draft nezobrazuje verejný aktualizačný kanál; reálnu aktualizáciu overte najprv v samostatnom testovacom kanáli alebo na vlastnom PC po zverejnení testovaných vydaní.
-5. Až po kontrole publikujte draft. Trvalý odkaz pre web: `https://github.com/ptgamingsk/wolf-pc-cleaner/releases/latest/download/WOLF-PC-Cleaner.exe`.
+## Funkcie
 
-## Ďalšie vydania
+- Prehľad kapacity diskov a voľného miesta.
+- Analýza dočasných súborov.
+- Čistenie vyrovnávacej pamäte Chrome, Edge a Firefox.
+- Čistenie DirectX Shader Cache a chybových výpisov Windows.
+- Výber kategórií a potvrdenie pred čistením.
+- Kontrola dostupnosti nových verzií priamo v aplikácii.
+- Slovenské rozhranie v dizajne WOLF EDITION.
 
-Zvýšte `VERSION` v `wolf_update.py` a upravte zobrazenú verziu v `.pyw`. Spustite rovnaký workflow. Vznikne nový draft s EXE a manifestom SHA-256. Po overení publikujte. Odkaz na webe sa nemení. Pri už existujúcom tagu workflow zlyhá namiesto prepisovania vydania.
+## Stiahnutie
 
-Aktualizácia je dobrovoľná, s kontrolou veľkosti a SHA-256. SHA-256 nenahrádza podpis vydavateľa; chráňte účet GitHub pomocou 2FA. Windows SmartScreen môže upozorniť na nepodpísanú aplikáciu. Nevypínajte ochranu Windows.
+**Pripravovaná verzia: 1.2.0**
+
+Prvé verejné vydanie bude dostupné po dokončení testovania.
+
+[Prejsť na vydania aplikácie](https://github.com/ptgamingsk/wolf-pc-cleaner/releases)
+
+Určené pre Windows 11 (64-bit). Hotová EXE aplikácia nevyžaduje inštaláciu Pythonu.
+
+Pred čistením uložte rozpracovanú prácu a zatvorte hry a prehliadače. Potvrdené súbory sa odstraňujú natrvalo. Aplikácia zatiaľ nemá digitálny podpis.
+
+## Oficiálna stránka
+
+[PTGamingSK](https://ptgamingsk.github.io/)
+
+**PTGamingSK – WOLF EDITION**
