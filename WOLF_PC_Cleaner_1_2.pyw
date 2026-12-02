@@ -10,6 +10,7 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, messagebox
 import wolf_update
+import wolf_defender
 
 BG='#101412'; PANEL='#1a211e'; GREEN='#92ed35'; TEXT='#e8eee8'; MUTED='#a4b2a7'
 MIN_AGE=24*3600
@@ -142,13 +143,15 @@ def drives():
 
 class App(tk.Tk):
     def __init__(self):
-        super().__init__(); self.title('PTGamingSK | WOLF PC Cleaner 1.2'); self.geometry('930x760'); self.minsize(750,620); self.configure(bg=BG)
+        super().__init__(); self.title('PTGamingSK | WOLF PC Cleaner '+wolf_update.VERSION); self.geometry('930x760'); self.minsize(750,620); self.configure(bg=BG)
         self.items=[]; self.root_path=None; self.busy=False; self.results=queue.Queue(); self.update_manual=False; self.update_pending=False
         style=ttk.Style(self); style.theme_use('clam'); style.configure('Wolf.Horizontal.TProgressbar',troughcolor='#303932',background=GREEN,bordercolor=PANEL,lightcolor=GREEN,darkcolor=GREEN)
         style.configure('Treeview',background=PANEL,fieldbackground=PANEL,foreground=TEXT,rowheight=24,borderwidth=0); style.configure('Treeview.Heading',background='#303932',foreground=TEXT); style.map('Treeview',background=[('selected','#3a5427')])
         def label(parent,text,size=11,color=TEXT,bg=BG): return tk.Label(parent,text=text,font=('Segoe UI',size),fg=color,bg=bg,anchor='w')
-        top=tk.Frame(self,bg=BG); top.pack(fill='x',padx=24,pady=(20,12)); label(top,'WOLF PC CLEANER',25,GREEN).pack(anchor='w'); label(top,'PTGamingSK  /  WOLF EDITION  •  v1.2',10,MUTED).pack(anchor='w')
-        self.updatebtn=tk.Button(top,text='Skontrolovať aktualizácie',command=lambda: self.start_update(True),bg='#303932',fg=TEXT,relief='flat',padx=10,pady=5); self.updatebtn.pack(anchor='e')
+        top=tk.Frame(self,bg=BG); top.pack(fill='x',padx=24,pady=(20,12)); label(top,'WOLF PC CLEANER',25,GREEN).pack(anchor='w'); label(top,'PTGamingSK  /  WOLF EDITION  •  v'+wolf_update.VERSION,10,MUTED).pack(anchor='w')
+        tools=tk.Frame(top,bg=BG); tools.pack(anchor='e')
+        tk.Button(tools,text='Ochrana počítača',command=lambda: wolf_defender.show(self),bg='#303932',fg=GREEN,relief='flat',padx=10,pady=5).pack(side='left',padx=(0,8))
+        self.updatebtn=tk.Button(tools,text='Skontrolovať aktualizácie',command=lambda: self.start_update(True),bg='#303932',fg=TEXT,relief='flat',padx=10,pady=5); self.updatebtn.pack(side='left')
         self.update_status=tk.StringVar(value='Aktualizácie • GitHub'); tk.Label(top,textvariable=self.update_status,bg=BG,fg=MUTED,font=('Segoe UI',9),anchor='e').pack(anchor='e')
         self.diskbox=tk.Frame(self,bg=PANEL); self.diskbox.pack(fill='x',padx=24,pady=5)
         self.storage_title=label(self.diskbox,'ÚLOŽISKO',11,GREEN,PANEL); self.storage_title.pack(anchor='w',padx=14,pady=(10,4)); self.diskrows=tk.Frame(self.diskbox,bg=PANEL); self.diskrows.pack(fill='x',padx=14,pady=(0,12))

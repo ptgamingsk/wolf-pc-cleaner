@@ -22,7 +22,7 @@ jobs:
       - name: Validate source and build executable
         shell: pwsh
         run: |
-          python -m py_compile WOLF_PC_Cleaner_1_2.pyw wolf_update.py Priprav_aktualizaciu.py
+          python -m py_compile WOLF_PC_Cleaner_1_2.pyw wolf_update.py wolf_defender.py Priprav_aktualizaciu.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m PyInstaller --noconfirm --clean --onefile --windowed --name 'WOLF PC Cleaner' WOLF_PC_Cleaner_1_2.pyw
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
