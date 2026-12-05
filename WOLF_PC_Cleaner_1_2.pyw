@@ -6,6 +6,9 @@ import threading
 import time
 import queue
 import ctypes
+import re
+import socket
+import subprocess
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, messagebox
@@ -140,10 +143,72 @@ def drives():
                 if ctypes.windll.kernel32.GetDriveTypeW(ctypes.c_wchar_p(path))==3: yield path
     else: yield '/'
 
+def network_command(name, *args):
+    if os.name != 'nt':
+        raise OSError('Táto funkcia je určená pre Windows 10/11.')
+    # Use the Windows system directory, never executable names from PATH.
+    directory=ctypes.create_unicode_buffer(32768)
+    length=ctypes.windll.kernel32.GetSystemDirectoryW(directory,len(directory))
+    if not length or length>=len(directory):
+        raise OSError('Nepodarilo sa zistiť systémový priečinok Windows.')
+    exe=str(Path(directory.value)/name)
+    return subprocess.run([exe,*args],capture_output=True,timeout=10,
+                          creationflags=subprocess.CREATE_NO_WINDOW,check=False)
+
+def diagnose_network():
+    # Five independent IPv4 ICMP samples. TTL distinguishes echo replies from
+    # local unreachable messages; the timing expression is language independent.
+    replies=0; samples=[]
+    for _ in range(5):
+        result=network_command('ping.exe','-4','-n','1','-w','1000','1.1.1.1')
+        for line in result.stdout.splitlines():
+            if not re.search(rb'\bTTL\s*=',line,re.IGNORECASE):
+                continue
+            replies+=1
+            timing=re.search(rb'([=<])\s*(\d+)\s*ms\b',line,re.IGNORECASE)
+            if timing:
+                samples.append(float(timing[2]))
+            break
+    loss=100*(5-replies)//5
+    lines=[f'Ping 1.1.1.1: {replies}/5 odpovedí • bez odpovede: {loss} %']
+    if samples:
+        lines.append(f'Priemerná odozva (približne): {sum(samples)/len(samples):.1f} ms')
+        if len(samples)>1:
+            lines.append(f'Rozpätie odozvy: {max(samples)-min(samples):.0f} ms')
+    else:
+        lines.append('Odozvu sa nepodarilo zmerať.')
+    try:
+        with socket.create_connection(('1.1.1.1',443),timeout=3):
+            tcp=True
+    except OSError:
+        tcp=False
+    lines.append('TCP port 443 (1.1.1.1): '+('dostupný' if tcp else 'bez spojenia'))
+    try:
+        socket.getaddrinfo('www.microsoft.com',443,type=socket.SOCK_STREAM)
+        dns=True
+    except OSError:
+        dns=False
+    lines.append('Preklad DNS (www.microsoft.com): '+('funguje' if dns else 'nepodaril sa'))
+    lines.append('')
+    if loss:
+        lines.append('ICMP môže byť filtrované. Výpadky pingu samy osebe nepotvrdzujú problém internetu.')
+    if not dns and tcp:
+        lines.append('Možný problém DNS. Skús vyčistiť DNS cache a test zopakovať.')
+    if not tcp:
+        lines.append('Skontroluj pripojenie, router a prípadnú VPN. Tento test používa jediný cieľ.')
+    lines.append('Hry a stream: použi LAN, pozastav veľké sťahovania a sleduj stratené snímky v OBS. Krátky test nemeria rýchlosť ani stabilitu dlhého streamu.')
+    return '\n'.join(lines)
+
+def flush_dns():
+    result=network_command('ipconfig.exe','/flushdns')
+    if result.returncode:
+        raise OSError(f'Windows odmietol vyčistenie DNS (kód {result.returncode}). Ak je to potrebné, spusti program ako správca a zopakuj iba túto operáciu.')
+    return 'DNS cache bola vyčistená. Windows ju automaticky obnoví podľa potreby. Zopakuj diagnostiku. Táto operácia nezvyšuje rýchlosť linky.'
+
 class App(tk.Tk):
     def __init__(self):
         super().__init__(); self.title('PTGamingSK | WOLF PC Cleaner 1.2'); self.geometry('930x760'); self.minsize(750,620); self.configure(bg=BG)
-        self.items=[]; self.root_path=None; self.busy=False; self.results=queue.Queue(); self.update_manual=False; self.update_pending=False
+        self.items=[]; self.root_path=None; self.busy=False; self.results=queue.Queue(); self.update_manual=False; self.update_pending=False; self.netwin=None
         style=ttk.Style(self); style.theme_use('clam'); style.configure('Wolf.Horizontal.TProgressbar',troughcolor='#303932',background=GREEN,bordercolor=PANEL,lightcolor=GREEN,darkcolor=GREEN)
         style.configure('Treeview',background=PANEL,fieldbackground=PANEL,foreground=TEXT,rowheight=24,borderwidth=0); style.configure('Treeview.Heading',background='#303932',foreground=TEXT); style.map('Treeview',background=[('selected','#3a5427')])
         def label(parent,text,size=11,color=TEXT,bg=BG): return tk.Label(parent,text=text,font=('Segoe UI',size),fg=color,bg=bg,anchor='w')
@@ -163,16 +228,67 @@ class App(tk.Tk):
         actions=tk.Frame(self,bg=BG); actions.pack(fill='x',padx=24,pady=12)
         self.scanbtn=tk.Button(actions,text='Analyzovať vybrané kategórie',command=self.start_scan,bg=GREEN,fg=BG,activebackground='#b1ff62',font=('Segoe UI',11,'bold'),relief='flat',padx=12,pady=8); self.scanbtn.pack(side='left')
         self.cleanbtn=tk.Button(actions,text='Vyčistiť nájdené súbory',command=self.start_clean,bg='#303932',fg=TEXT,disabledforeground='#788078',font=('Segoe UI',11),relief='flat',padx=12,pady=8,state='disabled'); self.cleanbtn.pack(side='left',padx=8)
+        self.netbtn=tk.Button(actions,text='Optimalizácia internetu',command=self.show_network,bg='#303932',fg=GREEN,font=('Segoe UI',10),relief='flat',padx=10,pady=8); self.netbtn.pack(side='left')
         self.status=tk.StringVar(value='Pripravené. Analýza nič nevymaže.'); tk.Label(self,textvariable=self.status,bg=BG,fg=GREEN,font=('Segoe UI',11),anchor='w',wraplength=760,justify='left').pack(fill='x',padx=24)
         label(self,'NÁHĽAD  /  súbory staršie ako 24 hodín',10,MUTED).pack(anchor='w',padx=24,pady=(10,4))
         table=tk.Frame(self,bg=BG); table.pack(fill='both',expand=True,padx=24,pady=(0,10)); self.tree=ttk.Treeview(table,columns=('category','file','size'),show='headings'); self.tree.heading('category',text='Kategória'); self.tree.column('category',width=180); self.tree.heading('file',text='Súbor'); self.tree.heading('size',text='Veľkosť'); self.tree.column('file',width=440); self.tree.column('size',width=100,anchor='e',stretch=False); sb=ttk.Scrollbar(table,orient='vertical',command=self.tree.yview); self.tree.configure(yscrollcommand=sb.set); self.tree.pack(side='left',fill='both',expand=True); sb.pack(side='right',fill='y')
         label(self,'Iba vybrané používateľské cache a dočasné súbory. Bez registra, hesiel a histórie prehliadania.',10,MUTED).pack(anchor='w',padx=24,pady=(0,12))
         self.refresh_disks(); self.after(100,self.poll); self.after(900,lambda: self.start_update(False)); self.protocol("WM_DELETE_WINDOW",self.close_window)
+    def show_network(self):
+        if self.busy or self.update_pending: return
+        if self.netwin is not None:
+            self.netwin.lift(); return
+        win=tk.Toplevel(self); self.netwin=win
+        win.title('WOLF Internet Optimizer'); win.geometry('660x490'); win.minsize(480,380)
+        win.configure(bg=BG); win.transient(self); win.grab_set()
+        tk.Label(win,text='WOLF INTERNET OPTIMIZER',bg=BG,fg=GREEN,font=('Segoe UI',20,'bold'),anchor='w').pack(fill='x',padx=20,pady=(18,4))
+        tk.Label(win,text='Diagnostika a bezpečná údržba pripojenia',bg=BG,fg=MUTED,font=('Segoe UI',10),anchor='w').pack(fill='x',padx=20,pady=(0,12))
+        row=tk.Frame(win,bg=BG); row.pack(fill='x',padx=20,pady=(0,12))
+        frame=tk.Frame(win,bg=PANEL); frame.pack(fill='both',expand=True,padx=20,pady=(0,10))
+        output=tk.Text(frame,bg=PANEL,fg=TEXT,insertbackground=GREEN,font=('Segoe UI',11),wrap='word',relief='flat',padx=12,pady=12)
+        scroll=ttk.Scrollbar(frame,orient='vertical',command=output.yview)
+        output.config(yscrollcommand=scroll.set); output.pack(side='left',fill='both',expand=True); scroll.pack(side='right',fill='y')
+        def write(text):
+            output.config(state='normal'); output.delete('1.0','end'); output.insert('end',text); output.config(state='disabled')
+        write('Spusti diagnostiku alebo vyčisti DNS cache pri problémoch s načítavaním stránok. Test odošle päť pingov na 1.1.1.1, overí TCP a preklad DNS. Bez automatických zmien nastavení siete.')
+        pending=queue.Queue(); running=False
+        def poll_network():
+            nonlocal running
+            if self.netwin is not win: return
+            try:
+                result=pending.get_nowait()
+            except queue.Empty:
+                self.after(100,poll_network); return
+            running=False; write(result)
+            for btn in (testbtn,dnsbtn): btn.config(state='normal')
+        def run(fn):
+            nonlocal running
+            if running: return
+            running=True
+            for btn in (testbtn,dnsbtn): btn.config(state='disabled')
+            write('Pracujem…')
+            def worker():
+                try: pending.put(fn())
+                except Exception as e: pending.put('Operácia zlyhala: '+str(e))
+            threading.Thread(target=worker,daemon=True).start()
+            self.after(100,poll_network)
+        def confirm_dns():
+            if messagebox.askyesno('Čistenie DNS','Vyčistiť dočasnú DNS cache Windows? Môžu byť potrebné oprávnenia správcu. Nastavenia DNS serverov sa nezmenia.',parent=win):
+                run(flush_dns)
+        testbtn=tk.Button(row,text='Otestovať pripojenie',command=lambda: run(diagnose_network),bg=GREEN,fg=BG,relief='flat',padx=12,pady=8,font=('Segoe UI',10,'bold')); testbtn.pack(side='left')
+        dnsbtn=tk.Button(row,text='Vyčistiť DNS cache',command=confirm_dns,bg='#303932',fg=TEXT,relief='flat',padx=12,pady=8,font=('Segoe UI',10)); dnsbtn.pack(side='left',padx=8)
+        tk.Label(win,text='Bez zmien registra, adaptéra, firewallu alebo DNS serverov.',bg=BG,fg=MUTED,wraplength=440,justify='left').pack(anchor='w',padx=20,pady=(0,14))
+        def close():
+            self.netwin=None; win.destroy()
+        win.protocol('WM_DELETE_WINDOW',close)
     def close_window(self):
         if self.update_pending:
             messagebox.showinfo('Aktualizácia','Prebieha sťahovanie aktualizácie. Po dokončení sa aplikácia reštartuje.'); return
         self.destroy()
     def start_update(self,manual):
+        if self.netwin is not None:
+            if not manual: self.after(1000,lambda: self.start_update(False))
+            return
         if self.busy or self.update_pending: return
         self.update_manual=manual; self.update_status.set('Kontrolujem aktualizácie…'); self.launch('update_check',wolf_update.check)
     def handle_update(self,kind,data,error):
@@ -206,7 +322,7 @@ class App(tk.Tk):
     def invalidate(self):
         self.items=[]; self.tree.delete(*self.tree.get_children()); self.cleanbtn.config(state='disabled'); self.status.set('Výber zmenený. Spusti novú analýzu.')
     def launch(self,kind,fn):
-        self.busy=True; self.updatebtn.config(state='disabled'); self.scanbtn.config(state='disabled'); self.cleanbtn.config(state='disabled')
+        self.busy=True; self.netbtn.config(state='disabled'); self.updatebtn.config(state='disabled'); self.scanbtn.config(state='disabled'); self.cleanbtn.config(state='disabled')
         for cb in self.checks: cb.config(state='disabled')
         def work():
             try: self.results.put((kind,fn(),None))
@@ -225,7 +341,7 @@ class App(tk.Tk):
     def poll(self):
         try:
             while True:
-                kind,data,error=self.results.get_nowait(); self.busy=False; self.updatebtn.config(state='normal'); self.scanbtn.config(state='normal')
+                kind,data,error=self.results.get_nowait(); self.busy=False; self.netbtn.config(state='normal'); self.updatebtn.config(state='normal'); self.scanbtn.config(state='normal')
                 for cb in self.checks: cb.config(state='normal')
                 if kind.startswith('update_'):
                     self.cleanbtn.config(state='normal' if self.items else 'disabled'); self.handle_update(kind,data,error)
