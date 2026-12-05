@@ -6,6 +6,7 @@ import threading
 import time
 import queue
 import ctypes
+from ctypes import wintypes
 import re
 import socket
 import subprocess
@@ -144,7 +145,7 @@ def drives():
                 if ctypes.windll.kernel32.GetDriveTypeW(ctypes.c_wchar_p(path))==3: yield path
     else: yield '/'
 
-def network_command(name, *args):
+def system_executable(name):
     if os.name != 'nt':
         raise OSError('Táto funkcia je určená pre Windows 10/11.')
     # Use the Windows system directory, never executable names from PATH.
@@ -152,7 +153,10 @@ def network_command(name, *args):
     length=ctypes.windll.kernel32.GetSystemDirectoryW(directory,len(directory))
     if not length or length>=len(directory):
         raise OSError('Nepodarilo sa zistiť systémový priečinok Windows.')
-    exe=str(Path(directory.value)/name)
+    return str(Path(directory.value)/name)
+
+def network_command(name, *args):
+    exe=system_executable(name)
     return subprocess.run([exe,*args],capture_output=True,timeout=10,
                           creationflags=subprocess.CREATE_NO_WINDOW,check=False)
 
@@ -200,10 +204,77 @@ def diagnose_network():
     lines.append('Hry a stream: použi LAN, pozastav veľké sťahovania a sleduj stratené snímky v OBS. Krátky test nemeria rýchlosť ani stabilitu dlhého streamu.')
     return '\n'.join(lines)
 
+def elevated_flush_dns():
+    # Elevate only the trusted Windows executable with fixed arguments.
+    exe=system_executable('ipconfig.exe')
+    class ShellExecuteInfo(ctypes.Structure):
+        _fields_=[
+            ('cbSize',wintypes.DWORD),('fMask',wintypes.ULONG),
+            ('hwnd',wintypes.HWND),('lpVerb',wintypes.LPCWSTR),
+            ('lpFile',wintypes.LPCWSTR),('lpParameters',wintypes.LPCWSTR),
+            ('lpDirectory',wintypes.LPCWSTR),('nShow',ctypes.c_int),
+            ('hInstApp',wintypes.HINSTANCE),('lpIDList',ctypes.c_void_p),
+            ('lpClass',wintypes.LPCWSTR),('hkeyClass',wintypes.HKEY),
+            ('dwHotKey',wintypes.DWORD),('hIcon',wintypes.HANDLE),
+            ('hProcess',wintypes.HANDLE)]
+    shell=ctypes.WinDLL('shell32',use_last_error=True)
+    kernel=ctypes.WinDLL('kernel32',use_last_error=True)
+    ole=ctypes.WinDLL('ole32')
+    ole.CoInitializeEx.argtypes=[ctypes.c_void_p,wintypes.DWORD]
+    ole.CoInitializeEx.restype=ctypes.c_long
+    ole.CoUninitialize.argtypes=[]
+    ole.CoUninitialize.restype=None
+    shell.ShellExecuteExW.argtypes=[ctypes.POINTER(ShellExecuteInfo)]
+    shell.ShellExecuteExW.restype=wintypes.BOOL
+    kernel.WaitForSingleObject.argtypes=[wintypes.HANDLE,wintypes.DWORD]
+    kernel.WaitForSingleObject.restype=wintypes.DWORD
+    kernel.GetExitCodeProcess.argtypes=[wintypes.HANDLE,ctypes.POINTER(wintypes.DWORD)]
+    kernel.GetExitCodeProcess.restype=wintypes.BOOL
+    kernel.CloseHandle.argtypes=[wintypes.HANDLE]
+    kernel.CloseHandle.restype=wintypes.BOOL
+    initialized=ole.CoInitializeEx(None,0x2|0x4)
+    if initialized<0:
+        raise OSError('Nepodarilo sa inicializovať požiadavku na oprávnenia správcu.')
+    info=ShellExecuteInfo()
+    info.cbSize=ctypes.sizeof(info)
+    info.fMask=0x40|0x100|0x400  # retain process handle, synchronous launch, no extra error UI
+    info.lpVerb='runas'
+    info.lpFile=exe
+    info.lpParameters='/flushdns'
+    info.lpDirectory=str(Path(exe).parent)
+    info.nShow=0
+    try:
+        if not shell.ShellExecuteExW(ctypes.byref(info)):
+            error=ctypes.get_last_error()
+            if error==1223:
+                return None
+            raise OSError(f'Windows nepovolil spustenie čistenia DNS (kód {error}).')
+        if not info.hProcess:
+            raise OSError('Windows neposkytol výsledok čistenia DNS.')
+        wait=kernel.WaitForSingleObject(info.hProcess,30000)
+        if wait==0x102:
+            raise OSError('Čistenie DNS ešte neskončilo; výsledok nie je potvrdený.')
+        if wait!=0:
+            raise OSError('Nepodarilo sa počkať na dokončenie čistenia DNS.')
+        code=wintypes.DWORD()
+        if not kernel.GetExitCodeProcess(info.hProcess,ctypes.byref(code)):
+            raise OSError('Nepodarilo sa overiť výsledok čistenia DNS.')
+        return code.value
+    finally:
+        if info.hProcess:
+            kernel.CloseHandle(info.hProcess)
+        ole.CoUninitialize()
+
 def flush_dns():
-    result=network_command('ipconfig.exe','/flushdns')
-    if result.returncode:
-        raise OSError(f'Windows odmietol vyčistenie DNS (kód {result.returncode}). Ak je to potrebné, spusti program ako správca a zopakuj iba túto operáciu.')
+    system_executable('ipconfig.exe')  # reject unsupported systems first
+    if ctypes.windll.shell32.IsUserAnAdmin():
+        code=network_command('ipconfig.exe','/flushdns').returncode
+    else:
+        code=elevated_flush_dns()
+    if code is None:
+        return 'Čistenie DNS bolo zrušené. Oprávnenia správcu neboli udelené.'
+    if code:
+        raise OSError(f'Windows odmietol vyčistenie DNS (kód {code}).')
     return 'DNS cache bola vyčistená. Windows ju automaticky obnoví podľa potreby. Zopakuj diagnostiku. Táto operácia nezvyšuje rýchlosť linky.'
 
 class App(tk.Tk):
@@ -276,7 +347,7 @@ class App(tk.Tk):
             threading.Thread(target=worker,daemon=True).start()
             self.after(100,poll_network)
         def confirm_dns():
-            if messagebox.askyesno('Čistenie DNS','Vyčistiť dočasnú DNS cache Windows? Môžu byť potrebné oprávnenia správcu. Nastavenia DNS serverov sa nezmenia.',parent=win):
+            if messagebox.askyesno('Čistenie DNS','Vyčistiť dočasnú DNS cache Windows? Windows môže zobraziť potvrdenie UAC iba pre túto operáciu. Nastavenia DNS serverov sa nezmenia.',parent=win):
                 run(flush_dns)
         testbtn=tk.Button(row,text='Otestovať pripojenie',command=lambda: run(diagnose_network),bg=GREEN,fg=BG,relief='flat',padx=12,pady=8,font=('Segoe UI',10,'bold')); testbtn.pack(side='left')
         dnsbtn=tk.Button(row,text='Vyčistiť DNS cache',command=confirm_dns,bg='#303932',fg=TEXT,relief='flat',padx=12,pady=8,font=('Segoe UI',10)); dnsbtn.pack(side='left',padx=8)
