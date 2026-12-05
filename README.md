@@ -16,7 +16,7 @@ WOLF PC Cleaner je slovenská aplikácia pre Windows, ktorá pomáha uvoľniť m
 
 ## Stiahnutie
 
-**Pripravovaná verzia: 1.2.0**
+**Pripravovaná verzia: 1.4.0**
 
 Prvé verejné vydanie bude dostupné po dokončení testovania.
 

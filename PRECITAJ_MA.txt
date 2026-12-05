@@ -1,4 +1,4 @@
-PTGamingSK – WOLF PC Cleaner 1.2.0
+PTGamingSK – WOLF PC Cleaner 1.4.0
 
 1. Rozbaľ ZIP do samostatného zapisovateľného priečinka.
 2. Spusti Vytvor_EXE.bat. Výsledok: dist\WOLF PC Cleaner.exe.
