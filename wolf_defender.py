@@ -50,35 +50,6 @@ def status():
     if not isinstance(data,dict): raise ValueError('Neznámy stav Defendera.')
     return data
 
-ACTIONS={'quick':'Start-MpScan -ScanType QuickScan -ErrorAction Stop',
-         'full':'Start-MpScan -ScanType FullScan -ErrorAction Stop',
-         'update':'Update-MpSignature -ErrorAction Stop'}
-
-def run_action(action):
-    if action not in ACTIONS: raise ValueError('Neplatná operácia.')
-    exe=powershell()
-    command=r"""
-$ErrorActionPreference='Stop'
-try {
-    $s=Get-MpComputerStatus -ErrorAction Stop
-    if ($null -eq $s -or -not $s.AMServiceEnabled -or -not $s.AntivirusEnabled -or $s.AMRunningMode -ne 'Normal') {
-        throw 'Microsoft Defender nie je aktivny v normalnom rezime. Skontrolujte Zabezpecenie Windows.'
-    }
-    Write-Host 'Microsoft Defender: operacia prebieha...'
-    """+ACTIONS[action]+r"""
-    Write-Host 'Prikaz Defendera sa dokoncil. Vysledky a pripadne hrozby overte v Zabezpeceni Windows.'
-} catch {
-    Write-Host ('Operacia sa nepodarila: '+$_.Exception.Message) -ForegroundColor Red
-}
-Read-Host 'Stlacte Enter na zatvorenie okna'
-"""
-    # Only the OS-owned PowerShell process is elevated, after explicit user consent.
-    shell=ctypes.windll.shell32.ShellExecuteW
-    shell.argtypes=[ctypes.c_void_p,ctypes.c_wchar_p,ctypes.c_wchar_p,ctypes.c_wchar_p,ctypes.c_wchar_p,ctypes.c_int]
-    shell.restype=ctypes.c_void_p
-    result=shell(None,'runas',exe,'-NoLogo -NoProfile -EncodedCommand '+encoded(command),str(Path(exe).parent),1)
-    if not result or result<=32: raise RuntimeError('Operácia nebola spustená. Možno bolo zamietnuté potvrdenie správcu.')
-
 def open_security():
     if os.name!='nt': raise RuntimeError('Zabezpečenie Windows nie je dostupné.')
     os.startfile('windowsdefender:')
@@ -118,19 +89,13 @@ def show(parent):
                           '\nVírusová databáza: '+str(d.get('signature') or 'nezistená'))
         except queue.Empty: pass
         win.after(150,poll)
-    def guarded(action,desc):
-        if not messagebox.askyesno('Microsoft Defender',desc+'\n\nWindows môže vyžiadať oprávnenie správcu. Defender použije svoje vlastné pravidlá pre zistené hrozby. Výsledok over v Zabezpečení Windows.',parent=win): return
-        try: run_action(action)
-        except Exception as e: messagebox.showerror('Microsoft Defender',str(e),parent=win)
     def security():
         try: open_security()
         except Exception as e: messagebox.showerror('Zabezpečenie Windows',str(e),parent=win)
     def button(text,fn,primary=False):
         tk.Button(win,text=text,command=fn,bg=GREEN if primary else '#303932',fg=BG if primary else TEXT,
                   relief='flat',font=('Segoe UI',10,'bold'),padx=8,pady=6).pack(fill='x',padx=20,pady=3)
-    button('Rýchla kontrola vírusov',lambda:guarded('quick','Spustiť rýchlu antivírusovú kontrolu?'),True)
-    button('Úplná kontrola počítača',lambda:guarded('full','Spustiť úplnú kontrolu? Môže výrazne zaťažiť počítač.'))
-    button('Aktualizovať vírusovú databázu',lambda:guarded('update','Vyhľadať nové bezpečnostné definície?'))
+    label('Kontrolu vírusov a aktualizáciu definícií spusti v Zabezpečení Windows.',MUTED,10)
     button('Obnoviť stav ochrany',refresh)
     button('Otvoriť Zabezpečenie Windows / história ochrany',security)
     label('Výsledky: Zabezpečenie Windows → Ochrana pred vírusmi a hrozbami → História ochrany. Stav ochrany nie je dôkazom, že počítač je bez vírusov.',MUTED,9)

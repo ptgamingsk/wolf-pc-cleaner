@@ -1,0 +1,4 @@
+# WOLF PC Cleaner – Store test build
+Separate branch, not for GitHub EXE releases. MSIX x64 version 1.4.0.0. The Store manages updates. No self-update or elevated operations. Defender status and Windows Security shortcut remain; DNS diagnostics remain but no DNS flush.
+The package logo is temporary. No home address or phone is included.
+Before submission: verify real user cache deletion under MSIX filesystem virtualization, test cancellation and file safety, startup/shutdown, standard user permissions, networking (1.1.1.1 and DNS), Defender status, Windows Security link, Windows App Certification Kit, public listing privacy, and publish an accurate privacy policy URL. Do not upload if any safety or compatibility test fails. The unsigned build is for Store review, not public direct installation. No release or Store upload is automated.
