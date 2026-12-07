@@ -53,6 +53,32 @@ jobs:
           dashboard.close()
           '@ | python -
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test cleaning progress and cancellation on isolated temporary files
+        shell: pwsh
+        run: |
+          @'
+          import runpy, os, time, threading, tempfile
+          from pathlib import Path
+          b=runpy.run_path('WOLF_PC_Cleaner_1_2.pyw')
+          with tempfile.TemporaryDirectory() as td:
+              root=Path(td)
+              for i in range(3):
+                  p=root/f'old{i}.tmp'; p.write_bytes(b'12345')
+                  os.utime(p,(time.time()-172800,time.time()-172800))
+              recent=root/'recent.tmp'; recent.write_bytes(b'keep')
+              items,skipped=b['scan'](root)
+              assert len(items)==3
+              stopped=threading.Event()
+              seen=[]
+              def report(n):
+                  seen.append(n); stopped.set()
+              count,total,skipped=b['clean'](root,items,report,stopped)
+              assert (count,total,skipped)==(1,5,2)
+              assert seen==[1] and recent.exists()
+              assert len(b['scan'](root)[0])==2
+              assert not b['scan'](root,cancel=stopped)[0]
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify native Qt without PyInstaller
         shell: pwsh
         run: |

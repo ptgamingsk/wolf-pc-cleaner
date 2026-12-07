@@ -74,10 +74,10 @@ def category_roots(category):
             yield profile/'cache2'
 
 def scan_selected(categories,progress=None,cancel=None):
-    results=[]; skipped=0; seen=set()
+    results=[]; skipped=0; seen=set(); found_bytes=0
     for category in categories:
         if cancel and cancel.is_set(): break
-        if progress: progress(category,0,0)
+        if progress: progress(category,len(results),found_bytes)
         for root in category_roots(category):
             if cancel and cancel.is_set(): break
             if root in seen: continue
@@ -85,10 +85,13 @@ def scan_selected(categories,progress=None,cancel=None):
             try: check_dir(root)
             except FileNotFoundError: continue
             except OSError: skipped+=1; continue
-            items,missed=scan(root,cancel=cancel); skipped+=missed
+            def report(n,size):
+                if progress: progress(category,len(results)+n,found_bytes+size)
+            items,missed=scan(root,cancel=cancel,progress=report,only_dmp=(category=='crash')); skipped+=missed
             if category=='crash': items=[x for x in items if x[0].suffix.lower()=='.dmp']
             results.extend((category,root,*item) for item in items)
-            if progress: progress(category,len(results),sum(x[3] for x in results))
+            found_bytes+=sum(x[1] for x in items)
+            if progress: progress(category,len(results),found_bytes)
     results.sort(key=lambda x:x[3],reverse=True)
     return results,skipped
 
@@ -113,8 +116,8 @@ def clean_selected(items,progress=None,cancel=None):
         done+=len(files)
     return count,total,skipped
 
-def scan(root,cancel=None):
-    items=[]; skipped=0; cutoff=time.time()-MIN_AGE
+def scan(root,cancel=None,progress=None,only_dmp=False):
+    items=[]; skipped=0; cutoff=time.time()-MIN_AGE; size_sum=0; last_report=0
     stack=[root]
     while stack:
         if cancel and cancel.is_set(): break
@@ -129,7 +132,10 @@ def scan(root,cancel=None):
                         s=safe_stat(p)
                         if stat.S_ISDIR(s.st_mode): stack.append(p)
                         elif stat.S_ISREG(s.st_mode) and s.st_mtime<cutoff and s.st_nlink==1:
-                            items.append((p,s.st_size,s.st_mtime_ns,s.st_ino))
+                            if only_dmp and p.suffix.lower()!='.dmp': continue
+                            items.append((p,s.st_size,s.st_mtime_ns,s.st_ino)); size_sum+=s.st_size
+                            if progress and time.monotonic()-last_report>=0.1:
+                                progress(len(items),size_sum); last_report=time.monotonic()
                     except OSError: skipped+=1
         except OSError: skipped+=1
     return items,skipped

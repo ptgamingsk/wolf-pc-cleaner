@@ -256,7 +256,10 @@ class Dashboard(QMainWindow):
             self.card_grid.setColumnStretch(i,1 if not compact or i==0 else 0)
     def navigate(self,key,fn):
         if key in ('protect','internet'):
-            fn(); return
+            try: fn()
+            finally:
+                for k,btn in self.nav.items(): btn.setChecked(k==self.page)
+            return
         self.set_page(key)
     def refresh_disks(self):
         while self.diskrows.count():
