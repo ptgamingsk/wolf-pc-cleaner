@@ -220,14 +220,15 @@ class Dashboard(QMainWindow):
         super().resizeEvent(event)
         if hasattr(self,'sections'): self.reflow()
     def reflow(self):
-        compact=self.width()<1120
-        if compact==self.compact: return
-        self.compact=compact; self.art.setVisible(not compact)
+        compact=self.width()<1200
+        mode=(compact,self.width()<950)
+        if mode==self.compact: return
+        self.compact=mode; self.art.setVisible(not compact)
         self.sections.removeWidget(self.options)
         self.sections.addWidget(self.options,1 if compact else 0,0 if compact else 1)
         self.sections.setColumnStretch(1,0 if compact else 1)
         for i,cb in enumerate(self.choices.values()):
-            self.check_grid.removeWidget(cb); self.check_grid.addWidget(cb,i//2,i%2)
+            self.check_grid.removeWidget(cb); self.check_grid.addWidget(cb,i if compact and self.width()<950 else i//2,0 if compact and self.width()<950 else i%2)
         for i,b in enumerate(self.action_buttons):
             self.actions.removeWidget(b); self.actions.addWidget(b,i//2 if compact else 0,i%2 if compact else i)
             self.actions.setColumnStretch(i,1 if not compact or i<2 else 0)

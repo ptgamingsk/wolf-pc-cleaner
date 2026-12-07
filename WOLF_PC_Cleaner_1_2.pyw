@@ -564,4 +564,7 @@ class App(tk.Tk):
         except queue.Empty: pass
         self.after(100,self.poll)
 
-if __name__=='__main__': App().mainloop()
+if __name__=='__main__':
+    import sys
+    import wolf_qt
+    sys.exit(wolf_qt.run(sys.modules[__name__]))

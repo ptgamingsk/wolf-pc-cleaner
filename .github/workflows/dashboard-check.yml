@@ -16,31 +16,45 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          architecture: x64
+      - name: Install Qt and build dependencies
+        run: python -m pip install pyinstaller==6.12.0 PySide6-Essentials==6.8.3
       - name: Validate Python syntax
-        run: python -m py_compile WOLF_PC_Cleaner_1_2.pyw wolf_update.py wolf_defender.py Priprav_aktualizaciu.py
-      - name: Smoke test dashboard without cleaning or network requests
+        run: python -m py_compile WOLF_PC_Cleaner_1_2.pyw wolf_update.py wolf_defender.py wolf_qt.py wolf_art.py Priprav_aktualizaciu.py
+      - name: Smoke test Qt dashboard without cleaning or network requests
         shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: |
           @'
           import runpy
-          import tkinter as tk
-          namespace = runpy.run_path('WOLF_PC_Cleaner_1_2.pyw')
-          App = namespace['App']
-          App.start_update = lambda self, manual: None
-          errors = []
-          app = App()
-          app.report_callback_exception = lambda *args: errors.append(args)
-          try:
-              for size in ('1240x840', '800x600', '1100x720'):
-                  app.geometry(size)
-                  app.update_idletasks()
-                  app.update()
-              assert len(app.choices) == 6
-              assert app.cleanbtn['state'] == 'disabled'
-              app.invalidate()
-              assert app.reclaim.get() == '—'
-              assert not errors, errors
-          finally:
-              app.destroy()
+          from types import SimpleNamespace
+          from PySide6.QtWidgets import QApplication
+          from wolf_qt import Dashboard
+          app = QApplication([])
+          backend = SimpleNamespace(**runpy.run_path('WOLF_PC_Cleaner_1_2.pyw'))
+          dashboard = Dashboard(backend, check_updates=False, remember=False)
+          dashboard.show()
+          for w,h in ((1280,790),(820,580),(1100,720),(1366,800)):
+              dashboard.resize(w,h)
+              app.processEvents()
+          assert len(dashboard.choices) == 6
+          assert not dashboard.cleanbtn.isEnabled()
+          assert not dashboard.art.pixmap().isNull(), 'Missing wolf artwork'
+          dashboard.invalidate()
+          assert dashboard.reclaim.text() == '—'
+          dashboard.close()
           '@ | python -
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build test executable
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name 'WOLF PC Cleaner' WOLF_PC_Cleaner_1_2.pyw
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python Priprav_aktualizaciu.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WOLF-PC-Cleaner-Qt-Preview
+          path: release/v*/*
+          if-no-files-found: error
