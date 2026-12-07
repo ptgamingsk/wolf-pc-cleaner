@@ -1,3 +1,6 @@
+import sys
+if hasattr(sys, '_wolf_boot_stream'):
+    sys._wolf_boot_stream.write('Application entry reached\n')
 import os
 import stat
 import shutil
