@@ -7,8 +7,6 @@ import queue
 import subprocess
 import threading
 from pathlib import Path
-import tkinter as tk
-from tkinter import messagebox
 
 BG='#101412'; PANEL='#1a211e'; GREEN='#92ed35'; TEXT='#e8eee8'; MUTED='#a4b2a7'
 
@@ -83,55 +81,3 @@ def open_security():
     if os.name!='nt': raise RuntimeError('Zabezpečenie Windows nie je dostupné.')
     os.startfile('windowsdefender:')
 
-def show(parent):
-    existing=getattr(parent,'_wolf_defender_window',None)
-    if existing is not None and existing.winfo_exists():
-        existing.lift(); existing.focus_set(); return
-    win=tk.Toplevel(parent); parent._wolf_defender_window=win
-    win.title('WOLF PC Cleaner | Ochrana počítača'); win.configure(bg=BG); win.geometry('650x510'); win.minsize(530,465)
-    win.transient(parent)
-    def label(text,color=TEXT,size=11):
-        tk.Label(win,text=text,bg=BG,fg=color,font=('Segoe UI',size),wraplength=490,justify='left',anchor='w').pack(fill='x',padx=20,pady=(5,2))
-    label('OCHRANA POČÍTAČA',GREEN,22)
-    label('Microsoft Defender Antivirus • vstavaná ochrana Windows',MUTED,10)
-    state=tk.StringVar(value='Načítavam stav ochrany…')
-    tk.Label(win,textvariable=state,bg=PANEL,fg=TEXT,font=('Segoe UI',11),wraplength=480,justify='left',anchor='w',padx=12,pady=12).pack(fill='x',padx=20,pady=10)
-    q=queue.Queue(); pending=False
-    def refresh():
-        nonlocal pending
-        if pending: return
-        pending=True; state.set('Načítavam stav ochrany…')
-        def work():
-            try: q.put((status(),None))
-            except Exception as e: q.put((None,str(e)))
-        threading.Thread(target=work,daemon=True).start()
-    def poll():
-        nonlocal pending
-        try:
-            d,e=q.get_nowait(); pending=False
-            if e: state.set(e)
-            else:
-                def yes(v): return 'zapnutá' if v is True else 'vypnutá' if v is False else 'nezistená'
-                state.set('Antivírusová ochrana: '+yes(d.get('antivirus'))+
-                          '\nOchrana v reálnom čase: '+yes(d.get('realtime'))+
-                          '\nRežim: '+str(d.get('mode') or 'nezistený')+
-                          '\nVírusová databáza: '+str(d.get('signature') or 'nezistená'))
-        except queue.Empty: pass
-        win.after(150,poll)
-    def guarded(action,desc):
-        if not messagebox.askyesno('Microsoft Defender',desc+'\n\nWindows môže vyžiadať oprávnenie správcu. Defender použije svoje vlastné pravidlá pre zistené hrozby. Výsledok over v Zabezpečení Windows.',parent=win): return
-        try: run_action(action)
-        except Exception as e: messagebox.showerror('Microsoft Defender',str(e),parent=win)
-    def security():
-        try: open_security()
-        except Exception as e: messagebox.showerror('Zabezpečenie Windows',str(e),parent=win)
-    def button(text,fn,primary=False):
-        tk.Button(win,text=text,command=fn,bg=GREEN if primary else '#303932',fg=BG if primary else TEXT,
-                  relief='flat',font=('Segoe UI',10,'bold'),padx=8,pady=6).pack(fill='x',padx=20,pady=3)
-    button('Rýchla kontrola vírusov',lambda:guarded('quick','Spustiť rýchlu antivírusovú kontrolu?'),True)
-    button('Úplná kontrola počítača',lambda:guarded('full','Spustiť úplnú kontrolu? Môže výrazne zaťažiť počítač.'))
-    button('Aktualizovať vírusovú databázu',lambda:guarded('update','Vyhľadať nové bezpečnostné definície?'))
-    button('Obnoviť stav ochrany',refresh)
-    button('Otvoriť Zabezpečenie Windows / história ochrany',security)
-    label('Výsledky: Zabezpečenie Windows → Ochrana pred vírusmi a hrozbami → História ochrany. Stav ochrany nie je dôkazom, že počítač je bez vírusov.',MUTED,9)
-    refresh(); win.after(150,poll)

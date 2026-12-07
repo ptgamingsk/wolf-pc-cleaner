@@ -49,7 +49,7 @@ jobs:
       - name: Build test executable
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name 'WOLF PC Cleaner' WOLF_PC_Cleaner_1_2.pyw
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --noupx --exclude-module tkinter --runtime-hook wolf_boot_log.py --name 'WOLF PC Cleaner' WOLF_PC_Cleaner_1_2.pyw
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python Priprav_aktualizaciu.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -65,12 +65,51 @@ jobs:
             Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
             throw 'Packaged EXE launch timed out'
           }
+          $boot = Join-Path $env:LOCALAPPDATA 'PTGamingSK/WOLF PC Cleaner/boot.log'
+          if (Test-Path -LiteralPath $boot) { Get-Content -LiteralPath $boot }
           $log = Join-Path $env:LOCALAPPDATA 'PTGamingSK/WOLF PC Cleaner/startup.log'
           if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log }
           if ($p.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $marker)) { throw "EXE launch failed: $($p.ExitCode)" }
-          if ((Get-Content -LiteralPath $marker -Raw) -ne 'WOLF 2.0.2 OK') { throw 'Unexpected self-test result' }
+          if ((Get-Content -LiteralPath $marker -Raw) -ne 'WOLF 2.0.3 OK') { throw 'Unexpected self-test result' }
       - uses: actions/upload-artifact@v4
         with:
           name: WOLF-PC-Cleaner-Qt-Preview
           path: release/v*/*
+          if-no-files-found: error
+
+  folder-preview:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Install build dependencies
+        run: python -m pip install pyinstaller==6.12.0 PySide6-Essentials==6.8.3
+      - name: Build portable folder with separate Qt libraries
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean --onedir --windowed --noupx --exclude-module tkinter --runtime-hook wolf_boot_log.py --name 'WOLF PC Cleaner' WOLF_PC_Cleaner_1_2.pyw
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify actual portable EXE starts
+        shell: pwsh
+        run: |
+          $marker = Join-Path $env:RUNNER_TEMP 'wolf-folder-test.txt'
+          $exe = (Resolve-Path 'dist/WOLF PC Cleaner/WOLF PC Cleaner.exe').Path
+          $p = Start-Process -FilePath $exe -ArgumentList @('--self-test', ('"' + $marker + '"')) -PassThru
+          if (-not $p.WaitForExit(60000)) {
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            throw 'Portable EXE launch timed out'
+          }
+          foreach ($name in @('boot.log','startup.log')) {
+            $log = Join-Path $env:LOCALAPPDATA "PTGamingSK/WOLF PC Cleaner/$name"
+            if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log }
+          }
+          if ($p.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $marker)) { throw "Portable EXE launch failed: $($p.ExitCode)" }
+          if ((Get-Content -LiteralPath $marker -Raw) -ne 'WOLF 2.0.3 OK') { throw 'Unexpected self-test result' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WOLF-PC-Cleaner-Portable-Folder
+          path: dist/WOLF PC Cleaner/
           if-no-files-found: error

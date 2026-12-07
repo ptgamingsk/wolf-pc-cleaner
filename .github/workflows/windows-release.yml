@@ -24,7 +24,7 @@ jobs:
         run: |
           python -m py_compile WOLF_PC_Cleaner_1_2.pyw wolf_update.py wolf_defender.py wolf_qt.py wolf_art.py Priprav_aktualizaciu.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name 'WOLF PC Cleaner' WOLF_PC_Cleaner_1_2.pyw
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --noupx --exclude-module tkinter --runtime-hook wolf_boot_log.py --name 'WOLF PC Cleaner' WOLF_PC_Cleaner_1_2.pyw
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python Priprav_aktualizaciu.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

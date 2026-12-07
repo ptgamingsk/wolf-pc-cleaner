@@ -12,7 +12,7 @@ if not exist ".wolf-build\Scripts\python.exe" (
 )
 ".wolf-build\Scripts\python.exe" -m pip install pyinstaller==6.12.0 PySide6-Essentials==6.8.3
 if errorlevel 1 goto error
-".wolf-build\Scripts\python.exe" -m PyInstaller --noconfirm --clean --onefile --windowed --name "WOLF PC Cleaner" "WOLF_PC_Cleaner_1_2.pyw"
+".wolf-build\Scripts\python.exe" -m PyInstaller --noconfirm --clean --onefile --windowed --noupx --exclude-module tkinter --runtime-hook wolf_boot_log.py --name "WOLF PC Cleaner" "WOLF_PC_Cleaner_1_2.pyw"
 if errorlevel 1 goto error
 if not exist "dist\WOLF PC Cleaner.exe" goto error
 echo.

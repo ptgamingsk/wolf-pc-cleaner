@@ -279,6 +279,9 @@ class Dashboard(QMainWindow):
         self.status.setText('Čistím potvrdené súbory…'); items=list(self.items); self.launch('clean',lambda:self.backend.clean_selected(items))
     def start_update(self,manual):
         if self.busy or self.update_pending or QApplication.activeModalWidget(): return
+        if getattr(sys,'frozen',False) and os.path.isdir(os.path.join(os.path.dirname(sys.executable),'_internal')):
+            self.update_status.setText('Testovacia priečinková verzia • aktualizácie sú vypnuté.')
+            return
         self.update_manual=manual; self.update_status.setText('Kontrolujem aktualizácie…'); self.launch('update_check',wolf_update.check)
     def poll(self):
         try: kind,data,error=self.results.get_nowait()
