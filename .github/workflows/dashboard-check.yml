@@ -1,0 +1,46 @@
+name: Windows dashboard check
+on:
+  pull_request:
+    paths:
+      - '**.py'
+      - '**.pyw'
+      - '.github/workflows/dashboard-check.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate Python syntax
+        run: python -m py_compile WOLF_PC_Cleaner_1_2.pyw wolf_update.py wolf_defender.py Priprav_aktualizaciu.py
+      - name: Smoke test dashboard without cleaning or network requests
+        shell: pwsh
+        run: |
+          @'
+          import runpy
+          import tkinter as tk
+          namespace = runpy.run_path('WOLF_PC_Cleaner_1_2.pyw')
+          App = namespace['App']
+          App.start_update = lambda self, manual: None
+          errors = []
+          app = App()
+          app.report_callback_exception = lambda *args: errors.append(args)
+          try:
+              for size in ('1240x840', '800x600', '1100x720'):
+                  app.geometry(size)
+                  app.update_idletasks()
+                  app.update()
+              assert len(app.choices) == 6
+              assert app.cleanbtn['state'] == 'disabled'
+              app.invalidate()
+              assert app.reclaim.get() == '—'
+              assert not errors, errors
+          finally:
+              app.destroy()
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
