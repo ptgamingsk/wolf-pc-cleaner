@@ -334,9 +334,11 @@ class App(tk.Tk):
         label(heading,f'PTGamingSK  /  WOLF EDITION  •  v{wolf_update.VERSION}',11,TEXT,'#121b1e').pack(anchor='w',pady=4)
         label(heading,'Bezpečné čistenie a údržba počítača',10,MUTED,'#121b1e').pack(anchor='w')
         cards=tk.Frame(body,bg=BG); cards.pack(fill='x',padx=20,pady=(0,12))
+        card_frames=[]
         def card(col,title,value,detail):
             cards.columnconfigure(col,weight=1,uniform='cards')
             frame=panel(cards); frame.grid(row=0,column=col,sticky='nsew',padx=(0 if col==0 else 5,0 if col==2 else 5))
+            card_frames.append(frame)
             label(frame,title,10,MUTED).pack(fill='x',padx=14,pady=(12,3))
             label(frame,size=19,color=GREEN,bold=True,textvariable=value).pack(fill='x',padx=14)
             label(frame,detail,9,MUTED,wraplength=180,justify='left').pack(fill='x',padx=14,pady=(3,12))
@@ -380,11 +382,18 @@ class App(tk.Tk):
         sb=ttk.Scrollbar(table,orient='vertical',command=self.tree.yview)
         self.tree.configure(yscrollcommand=sb.set); self.tree.pack(side='left',fill='both',expand=True); sb.pack(side='right',fill='y')
         label(body,'PTGamingSK  •  WOLF EDITION',9,MUTED,BG).pack(anchor='w',padx=20,pady=(0,16))
-        layout_mode=None
+        layout_mode=None; card_mode=None
         def layout(event):
-            nonlocal layout_mode
+            nonlocal layout_mode,card_mode
             self.viewport.itemconfigure(window,width=event.width)
             wide=event.width>=900
+            compact=event.width<720
+            if compact!=card_mode:
+                card_mode=compact
+                for i,frame in enumerate(card_frames):
+                    frame.grid_forget()
+                    cards.columnconfigure(i,weight=1 if not compact or i==0 else 0)
+                    frame.grid(row=i if compact else 0,column=0 if compact else i,sticky='nsew',padx=0 if compact else (0 if i==0 else 5,0 if i==2 else 5),pady=(0,5) if compact else 0)
             statuslabel.configure(wraplength=max(240,event.width-84)); updatelabel.configure(wraplength=max(240,event.width-84))
             if wide==layout_mode: return
             layout_mode=wide
