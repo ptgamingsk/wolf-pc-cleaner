@@ -566,5 +566,36 @@ class App(tk.Tk):
 
 if __name__=='__main__':
     import sys
-    import wolf_qt
-    sys.exit(wolf_qt.run(sys.modules[__name__]))
+    import traceback
+    import faulthandler
+    log_path=Path(os.environ.get('LOCALAPPDATA') or tempfile.gettempdir())/'PTGamingSK'/'WOLF PC Cleaner'/'startup.log'
+    log=None
+    try:
+        log_path.parent.mkdir(parents=True,exist_ok=True)
+        log=log_path.open('w',encoding='utf-8',buffering=1)
+    except OSError:
+        try:
+            log_path=Path(tempfile.gettempdir())/'WOLF-PC-Cleaner-startup.log'
+            log=log_path.open('w',encoding='utf-8',buffering=1)
+        except OSError:
+            pass
+    if log is not None:
+        log.write('WOLF PC Cleaner '+wolf_update.VERSION+' startup\n')
+        faulthandler.enable(log)
+        if sys.stdout is None: sys.stdout=log
+        if sys.stderr is None: sys.stderr=log
+    try:
+        import wolf_qt
+        if log is not None:
+            from PySide6.QtCore import qInstallMessageHandler
+            def qt_message(mode,context,message):
+                log.write(str(mode)+': '+message+'\n')
+            qInstallMessageHandler(qt_message)
+            log.write('Qt imported\n')
+        sys.exit(wolf_qt.run(sys.modules[__name__]))
+    except Exception:
+        if log is not None:
+            traceback.print_exc(file=log)
+        if os.name=='nt' and '--self-test' not in sys.argv:
+            ctypes.windll.user32.MessageBoxW(None,'Program sa nepodarilo spustiť. Diagnostika: '+str(log_path),'WOLF PC Cleaner',0x10)
+        sys.exit(1)

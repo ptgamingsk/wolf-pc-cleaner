@@ -53,6 +53,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python Priprav_aktualizaciu.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Launch actual packaged EXE and verify dashboard
+        shell: pwsh
+        run: |
+          Remove-Item Env:QT_QPA_PLATFORM -ErrorAction SilentlyContinue
+          $marker = Join-Path $env:RUNNER_TEMP 'wolf-selftest.txt'
+          Remove-Item -LiteralPath $marker -ErrorAction SilentlyContinue
+          $exe = (Resolve-Path 'dist/WOLF PC Cleaner.exe').Path
+          $p = Start-Process -FilePath $exe -ArgumentList @('--self-test', ('"' + $marker + '"')) -PassThru
+          if (-not $p.WaitForExit(60000)) {
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            throw 'Packaged EXE launch timed out'
+          }
+          $log = Join-Path $env:LOCALAPPDATA 'PTGamingSK/WOLF PC Cleaner/startup.log'
+          if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log }
+          if ($p.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $marker)) { throw "EXE launch failed: $($p.ExitCode)" }
+          if ((Get-Content -LiteralPath $marker -Raw) -ne 'WOLF 2.0.2 OK') { throw 'Unexpected self-test result' }
       - uses: actions/upload-artifact@v4
         with:
           name: WOLF-PC-Cleaner-Qt-Preview

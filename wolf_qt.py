@@ -357,6 +357,14 @@ class Dashboard(QMainWindow):
         super().closeEvent(event)
 
 def run(backend):
-    app=QApplication(sys.argv); app.setApplicationName('WOLF PC Cleaner'); app.setStyle('Fusion')
-    dashboard=Dashboard(backend); dashboard.show()
+    testing='--self-test' in sys.argv
+    app=QApplication([sys.argv[0]] if testing else sys.argv); app.setApplicationName('WOLF PC Cleaner'); app.setStyle('Fusion')
+    dashboard=Dashboard(backend,check_updates=not testing,remember=not testing); dashboard.show()
+    if testing:
+        app.processEvents()
+        if not dashboard.isVisible() or dashboard.art.pixmap().isNull() or dashboard.cleanbtn.isEnabled():
+            raise RuntimeError('Dashboard self-test failed.')
+        from pathlib import Path
+        Path(sys.argv[sys.argv.index('--self-test')+1]).write_text('WOLF '+wolf_update.VERSION+' OK',encoding='utf-8')
+        QTimer.singleShot(200,app.quit)
     return app.exec()
