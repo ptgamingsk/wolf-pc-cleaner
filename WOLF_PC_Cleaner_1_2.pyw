@@ -16,7 +16,7 @@ from tkinter import ttk, messagebox
 import wolf_update
 import wolf_defender
 
-BG='#101412'; PANEL='#1a211e'; GREEN='#92ed35'; TEXT='#e8eee8'; MUTED='#a4b2a7'
+BG='#0c1114'; PANEL='#151e22'; GREEN='#53FC18'; TEXT='#f1f5f4'; MUTED='#aab8bc'
 MIN_AGE=24*3600
 REPARSE=getattr(stat,'FILE_ATTRIBUTE_REPARSE_POINT',0x400)
 
@@ -279,35 +279,150 @@ def flush_dns():
 
 class App(tk.Tk):
     def __init__(self):
-        super().__init__(); self.title(f'PTGamingSK | WOLF PC Cleaner {wolf_update.VERSION}'); self.geometry('930x760'); self.minsize(750,620); self.configure(bg=BG)
-        self.items=[]; self.root_path=None; self.busy=False; self.results=queue.Queue(); self.update_manual=False; self.update_pending=False; self.netwin=None
-        style=ttk.Style(self); style.theme_use('clam'); style.configure('Wolf.Horizontal.TProgressbar',troughcolor='#303932',background=GREEN,bordercolor=PANEL,lightcolor=GREEN,darkcolor=GREEN)
-        style.configure('Treeview',background=PANEL,fieldbackground=PANEL,foreground=TEXT,rowheight=24,borderwidth=0); style.configure('Treeview.Heading',background='#303932',foreground=TEXT); style.map('Treeview',background=[('selected','#3a5427')])
-        def label(parent,text,size=11,color=TEXT,bg=BG): return tk.Label(parent,text=text,font=('Segoe UI',size),fg=color,bg=bg,anchor='w')
-        top=tk.Frame(self,bg=BG); top.pack(fill='x',padx=24,pady=(20,12)); label(top,'WOLF PC CLEANER',25,GREEN).pack(anchor='w'); label(top,f'PTGamingSK  /  WOLF EDITION  •  v{wolf_update.VERSION}',10,MUTED).pack(anchor='w')
-        tools=tk.Frame(top,bg=BG); tools.pack(anchor='e')
-        tk.Button(tools,text='Ochrana počítača',command=lambda: wolf_defender.show(self),bg='#303932',fg=GREEN,relief='flat',padx=10,pady=5).pack(side='left',padx=(0,8))
-        self.updatebtn=tk.Button(tools,text='Skontrolovať aktualizácie',command=lambda: self.start_update(True),bg='#303932',fg=TEXT,relief='flat',padx=10,pady=5); self.updatebtn.pack(side='left')
-        self.update_status=tk.StringVar(value='Aktualizácie • GitHub'); tk.Label(top,textvariable=self.update_status,bg=BG,fg=MUTED,font=('Segoe UI',9),anchor='e').pack(anchor='e')
-        self.diskbox=tk.Frame(self,bg=PANEL); self.diskbox.pack(fill='x',padx=24,pady=5)
-        self.storage_title=label(self.diskbox,'ÚLOŽISKO',11,GREEN,PANEL); self.storage_title.pack(anchor='w',padx=14,pady=(10,4)); self.diskrows=tk.Frame(self.diskbox,bg=PANEL); self.diskrows.pack(fill='x',padx=14,pady=(0,12))
-        options=tk.Frame(self,bg=PANEL); options.pack(fill='x',padx=24,pady=(8,0))
-        label(options,'KATEGÓRIE ČISTENIA',11,GREEN,PANEL).grid(row=0,column=0,columnspan=2,sticky='w',padx=12,pady=(8,2))
+        super().__init__()
+        self.title(f'PTGamingSK | WOLF PC Cleaner {wolf_update.VERSION}')
+        self.geometry('1240x840'); self.minsize(800,600); self.configure(bg=BG)
+        self.items=[]; self.root_path=None; self.busy=False; self.results=queue.Queue()
+        self.update_manual=False; self.update_pending=False; self.netwin=None
+        self.status=tk.StringVar(value='Pripravené. Analýza nič nevymaže.')
+        self.update_status=tk.StringVar(value='Aktualizácie • GitHub')
+        self.reclaim=tk.StringVar(value='—'); self.last_clean=tk.StringVar(value='Zatiaľ nečistené')
+        self.storage_summary=tk.StringVar(value='Načítavam disky…')
+        style=ttk.Style(self); style.theme_use('clam')
+        style.configure('Wolf.Horizontal.TProgressbar',troughcolor='#29343b',background=GREEN,bordercolor=PANEL,lightcolor=GREEN,darkcolor=GREEN,thickness=9)
+        style.configure('Treeview',background=PANEL,fieldbackground=PANEL,foreground=TEXT,rowheight=29,borderwidth=0,font=('Segoe UI',10))
+        style.configure('Treeview.Heading',background='#263139',foreground=TEXT,font=('Segoe UI',10,'bold'),relief='flat')
+        style.map('Treeview',background=[('selected','#294323')])
+        style.configure('Vertical.TScrollbar',background='#263139',troughcolor=BG,arrowcolor=MUTED,bordercolor=BG)
+        def label(parent,text='',size=11,color=TEXT,bg=PANEL,bold=False,**kw):
+            return tk.Label(parent,text=text,font=('Segoe UI',size,'bold' if bold else 'normal'),fg=color,bg=bg,anchor='w',**kw)
+        def button(parent,text,command,primary=False,**kw):
+            return tk.Button(parent,text=text,command=command,bg=GREEN if primary else '#253037',fg='#0b1109' if primary else TEXT,
+                activebackground='#a3ff75' if primary else '#34443b',activeforeground='#0b1109' if primary else GREEN,
+                disabledforeground='#77847c',relief='flat',bd=0,padx=12,pady=10,cursor='hand2',font=('Segoe UI',10,'bold'),**kw)
+        def panel(parent):
+            return tk.Frame(parent,bg=PANEL,highlightbackground='#2b393e',highlightthickness=1)
+        def wolf(parent,size):
+            c=tk.Canvas(parent,width=size,height=size,bg=parent.cget('bg'),highlightthickness=0)
+            pts=[(8,7),(27,20),(50,14),(73,20),(92,7),(86,53),(75,75),(50,94),(25,75),(14,53)]
+            c.create_polygon(*[v*size/100 for p in pts for v in p],outline=GREEN,fill='#14241b',width=2)
+            for coords in [(17,25,30,44,44,48,29,53),(83,25,70,44,56,48,71,53),(30,62,50,78,70,62)]:
+                c.create_line(*[v*size/100 for v in coords],fill=GREEN,width=2,joinstyle='round')
+            c.create_polygon(*[v*size/100 for v in (43,62,57,62,50,70)],fill=GREEN)
+            return c
+        side=tk.Frame(self,bg='#11191d',width=206,highlightbackground='#29343b',highlightthickness=1)
+        side.pack(side='left',fill='y'); side.pack_propagate(False)
+        brand=tk.Frame(side,bg='#11191d'); brand.pack(fill='x',padx=16,pady=(24,18))
+        wolf(brand,54).pack(side='left',padx=(0,8))
+        logo=tk.Frame(brand,bg='#11191d'); logo.pack(side='left')
+        label(logo,'WOLF',19,TEXT,'#11191d',True).pack(anchor='w')
+        label(logo,'PC CLEANER',10,GREEN,'#11191d',True).pack(anchor='w')
+        label(side,'WOLF EDITION',10,GREEN,'#11191d',True).pack(anchor='w',padx=20,pady=(0,20))
+        outer=tk.Frame(self,bg=BG); outer.pack(side='left',fill='both',expand=True)
+        self.viewport=tk.Canvas(outer,bg=BG,highlightthickness=0,bd=0)
+        scroll=ttk.Scrollbar(outer,orient='vertical',command=self.viewport.yview)
+        self.viewport.configure(yscrollcommand=scroll.set)
+        scroll.pack(side='right',fill='y'); self.viewport.pack(side='left',fill='both',expand=True)
+        body=tk.Frame(self.viewport,bg=BG)
+        window=self.viewport.create_window((0,0),window=body,anchor='nw')
+        body.bind('<Configure>',lambda e:self.viewport.configure(scrollregion=self.viewport.bbox('all')))
+        header=tk.Frame(body,bg='#121b1e',highlightbackground='#2b393e',highlightthickness=1)
+        header.pack(fill='x',padx=20,pady=(20,12))
+        wolf(header,82).pack(side='right',padx=22,pady=16)
+        heading=tk.Frame(header,bg='#121b1e'); heading.pack(side='left',fill='both',expand=True,padx=20,pady=18)
+        label(heading,'WOLF PC CLEANER',25,GREEN,'#121b1e',True).pack(anchor='w')
+        label(heading,f'PTGamingSK  /  WOLF EDITION  •  v{wolf_update.VERSION}',11,TEXT,'#121b1e').pack(anchor='w',pady=4)
+        label(heading,'Bezpečné čistenie a údržba počítača',10,MUTED,'#121b1e').pack(anchor='w')
+        cards=tk.Frame(body,bg=BG); cards.pack(fill='x',padx=20,pady=(0,12))
+        def card(col,title,value,detail):
+            cards.columnconfigure(col,weight=1,uniform='cards')
+            frame=panel(cards); frame.grid(row=0,column=col,sticky='nsew',padx=(0 if col==0 else 5,0 if col==2 else 5))
+            label(frame,title,10,MUTED).pack(fill='x',padx=14,pady=(12,3))
+            label(frame,size=19,color=GREEN,bold=True,textvariable=value).pack(fill='x',padx=14)
+            label(frame,detail,9,MUTED,wraplength=180,justify='left').pack(fill='x',padx=14,pady=(3,12))
+        version=tk.StringVar(value='v'+wolf_update.VERSION)
+        card(0,'Ochrana počítača',tk.StringVar(value='Kontrola'), 'Otvoriť ochranu v menu')
+        card(1,'Možné uvoľnenie',self.reclaim,'Výsledok poslednej analýzy')
+        card(2,'Verzia programu',version,'WOLF EDITION')
+        content=tk.Frame(body,bg=BG); content.pack(fill='x',padx=20,pady=(0,12))
+        self.diskbox=panel(content); options=panel(content)
+        self.diskbox.columnconfigure(0,weight=1); options.columnconfigure(0,weight=1)
+        label(self.diskbox,'Úložisko',16,TEXT,bold=True).pack(fill='x',padx=15,pady=(14,3))
+        label(self.diskbox,size=10,color=MUTED,textvariable=self.storage_summary,wraplength=360,justify='left').pack(fill='x',padx=15,pady=(0,8))
+        self.diskrows=tk.Frame(self.diskbox,bg=PANEL); self.diskrows.pack(fill='x',padx=15,pady=(0,12))
+        label(options,'Kategórie čistenia',16,TEXT,bold=True).pack(fill='x',padx=15,pady=(14,8))
         self.choices={}; self.checks=[]
-        for i,(key,name) in enumerate(CATEGORIES.items()):
+        for key,name in CATEGORIES.items():
             var=tk.BooleanVar(value=key=='temp'); self.choices[key]=var
-            cb=tk.Checkbutton(options,text=name,variable=var,command=self.invalidate,bg=PANEL,fg=TEXT,selectcolor=BG,activebackground=PANEL,activeforeground=GREEN,font=('Segoe UI',10),anchor='w')
-            cb.grid(row=1+i//2,column=i%2,sticky='w',padx=12,pady=2); self.checks.append(cb)
-        label(options,'Cache sa môže obnoviť. Pred čistením zatvor prehliadače a hry.',9,MUTED,PANEL).grid(row=4,column=0,columnspan=2,sticky='w',padx=12,pady=(2,8))
-        actions=tk.Frame(self,bg=BG); actions.pack(fill='x',padx=24,pady=12)
-        self.scanbtn=tk.Button(actions,text='Analyzovať vybrané kategórie',command=self.start_scan,bg=GREEN,fg=BG,activebackground='#b1ff62',font=('Segoe UI',11,'bold'),relief='flat',padx=12,pady=8); self.scanbtn.pack(side='left')
-        self.cleanbtn=tk.Button(actions,text='Vyčistiť nájdené súbory',command=self.start_clean,bg='#303932',fg=TEXT,disabledforeground='#788078',font=('Segoe UI',11),relief='flat',padx=12,pady=8,state='disabled'); self.cleanbtn.pack(side='left',padx=8)
-        self.netbtn=tk.Button(actions,text='Optimalizácia internetu',command=self.show_network,bg='#303932',fg=GREEN,font=('Segoe UI',10),relief='flat',padx=10,pady=8); self.netbtn.pack(side='left')
-        self.status=tk.StringVar(value='Pripravené. Analýza nič nevymaže.'); tk.Label(self,textvariable=self.status,bg=BG,fg=GREEN,font=('Segoe UI',11),anchor='w',wraplength=760,justify='left').pack(fill='x',padx=24)
-        label(self,'NÁHĽAD  /  súbory staršie ako 24 hodín',10,MUTED).pack(anchor='w',padx=24,pady=(10,4))
-        table=tk.Frame(self,bg=BG); table.pack(fill='both',expand=True,padx=24,pady=(0,10)); self.tree=ttk.Treeview(table,columns=('category','file','size'),show='headings'); self.tree.heading('category',text='Kategória'); self.tree.column('category',width=180); self.tree.heading('file',text='Súbor'); self.tree.heading('size',text='Veľkosť'); self.tree.column('file',width=440); self.tree.column('size',width=100,anchor='e',stretch=False); sb=ttk.Scrollbar(table,orient='vertical',command=self.tree.yview); self.tree.configure(yscrollcommand=sb.set); self.tree.pack(side='left',fill='both',expand=True); sb.pack(side='right',fill='y')
-        label(self,'Iba vybrané používateľské cache a dočasné súbory. Bez registra, hesiel a histórie prehliadania.',10,MUTED).pack(anchor='w',padx=24,pady=(0,12))
-        self.refresh_disks(); self.after(100,self.poll); self.after(900,lambda: self.start_update(False)); self.protocol("WM_DELETE_WINDOW",self.close_window)
+            cb=tk.Checkbutton(options,text=name,variable=var,command=self.invalidate,bg=PANEL,fg=TEXT,selectcolor=BG,
+                activebackground=PANEL,activeforeground=GREEN,disabledforeground=MUTED,font=('Segoe UI',11),anchor='w',highlightthickness=0)
+            cb.pack(fill='x',padx=15,pady=2); self.checks.append(cb)
+        label(options,'Cache sa môže obnoviť. Pred čistením zatvor prehliadače a hry.',9,MUTED,wraplength=280,justify='left').pack(fill='x',padx=15,pady=(8,14))
+        actions=tk.Frame(body,bg=BG); actions.pack(fill='x',padx=20,pady=(0,10))
+        self.scanbtn=button(actions,'Analyzovať',self.start_scan,True); self.scanbtn.grid(row=0,column=0,sticky='ew',padx=(0,6),pady=3)
+        self.cleanbtn=button(actions,'Vyčistiť',self.start_clean,state='disabled'); self.cleanbtn.grid(row=0,column=1,sticky='ew',padx=(0,6),pady=3)
+        self.netbtn=button(actions,'Optimalizácia internetu',self.show_network); self.netbtn.grid(row=1,column=0,sticky='ew',padx=(0,6),pady=3)
+        self.updatebtn=button(actions,'Skontrolovať aktualizácie',lambda:self.start_update(True)); self.updatebtn.grid(row=1,column=1,sticky='ew',padx=(0,6),pady=3)
+        for i in range(4): actions.columnconfigure(i,weight=1 if i<2 else 0)
+        statusbox=panel(body); statusbox.pack(fill='x',padx=20,pady=(0,12))
+        statuslabel=label(statusbox,size=11,color=GREEN,textvariable=self.status,justify='left',wraplength=700)
+        statuslabel.pack(fill='x',padx=14,pady=(10,3))
+        updatelabel=label(statusbox,size=10,color=MUTED,textvariable=self.update_status,justify='left',wraplength=700)
+        updatelabel.pack(fill='x',padx=14,pady=2)
+        label(statusbox,size=10,color=MUTED,textvariable=self.last_clean).pack(fill='x',padx=14,pady=(2,10))
+        preview=panel(body); preview.pack(fill='x',padx=20,pady=(0,12))
+        label(preview,'Náhľad súborov',16,TEXT,bold=True).pack(fill='x',padx=14,pady=(12,2))
+        label(preview,'Iba súbory staršie ako 24 hodín • bez hesiel, histórie a registra',9,MUTED,wraplength=440,justify='left').pack(fill='x',padx=14,pady=(0,8))
+        table=tk.Frame(preview,bg=PANEL); table.pack(fill='x',padx=14,pady=(0,14))
+        self.tree=ttk.Treeview(table,columns=('category','file','size'),show='headings',height=7)
+        for key,title,width in [('category','Kategória',175),('file','Súbor',300),('size','Veľkosť',85)]:
+            self.tree.heading(key,text=title); self.tree.column(key,width=width,minwidth=60,anchor='e' if key=='size' else 'w',stretch=key!='size')
+        sb=ttk.Scrollbar(table,orient='vertical',command=self.tree.yview)
+        self.tree.configure(yscrollcommand=sb.set); self.tree.pack(side='left',fill='both',expand=True); sb.pack(side='right',fill='y')
+        label(body,'PTGamingSK  •  WOLF EDITION',9,MUTED,BG).pack(anchor='w',padx=20,pady=(0,16))
+        layout_mode=None
+        def layout(event):
+            nonlocal layout_mode
+            self.viewport.itemconfigure(window,width=event.width)
+            wide=event.width>=900
+            statuslabel.configure(wraplength=max(240,event.width-84)); updatelabel.configure(wraplength=max(240,event.width-84))
+            if wide==layout_mode: return
+            layout_mode=wide
+            for widget in (self.diskbox,options): widget.grid_forget()
+            content.columnconfigure(0,weight=1); content.columnconfigure(1,weight=1 if wide else 0)
+            self.diskbox.grid(row=0,column=0,sticky='nsew',padx=(0,6) if wide else 0,pady=(0,0 if wide else 8))
+            options.grid(row=0 if wide else 1,column=1 if wide else 0,sticky='nsew',padx=(6,0) if wide else 0)
+            for i,widget in enumerate((self.scanbtn,self.cleanbtn,self.netbtn,self.updatebtn)):
+                widget.grid_configure(row=0 if wide else i//2,column=i if wide else i%2)
+                actions.columnconfigure(i,weight=1 if wide or i<2 else 0)
+        self.viewport.bind('<Configure>',layout)
+        def wheel(event):
+            if event.widget.winfo_toplevel()!=self or event.widget==self.tree: return
+            self.viewport.yview_scroll(-int(event.delta/120) if abs(event.delta)>=120 else (-1 if event.delta>0 else 1),'units')
+        self.bind('<MouseWheel>',wheel)
+        nav={}
+        def navigate(name,target):
+            for key,btn in nav.items():
+                btn.configure(bg='#233b25' if key==name else '#11191d',fg=GREEN if key==name else TEXT)
+            if callable(target): target(); return
+            self.update_idletasks()
+            region=self.viewport.bbox('all')
+            if region and region[3]>0:
+                y=target.winfo_rooty()-body.winfo_rooty()
+                self.viewport.yview_moveto(max(0,y)/region[3])
+        def settings():
+            messagebox.showinfo('Nastavenia / O programe',f'WOLF PC Cleaner v{wolf_update.VERSION}\nPTGamingSK • WOLF EDITION\n\nMotív: tmavý / neónová zelená\nAktualizácie: GitHub, kontrola pri štarte.\nČistenie: iba vybrané súbory staršie ako 24 hodín.',parent=self)
+        for name,caption,target in [
+            ('overview','⌂  Prehľad',header),('clean','◆  Čistenie',options),('storage','▤  Úložisko',self.diskbox),
+            ('protect','◇  Ochrana počítača',lambda:wolf_defender.show(self) if not self.busy else None),
+            ('internet','≋  Optimalizácia internetu',self.show_network),('settings','⚙  Nastavenia',settings)]:
+            b=tk.Button(side,text=caption,anchor='w',command=lambda n=name,t=target:navigate(n,t),bg='#11191d',fg=TEXT,
+                activebackground='#233b25',activeforeground=GREEN,relief='flat',bd=0,padx=12,pady=12,font=('Segoe UI',10,'bold'),cursor='hand2')
+            b.pack(fill='x',padx=8,pady=2); nav[name]=b
+        nav['overview'].configure(bg='#233b25',fg=GREEN)
+        label(side,'PTGamingSK',11,GREEN,'#11191d',True).pack(side='bottom',anchor='w',padx=20,pady=18)
+        self.refresh_disks(); self.after(100,self.poll); self.after(900,lambda:self.start_update(False))
+        self.protocol('WM_DELETE_WINDOW',self.close_window)
     def show_network(self):
         if self.busy or self.update_pending: return
         if self.netwin is not None:
@@ -388,13 +503,19 @@ class App(tk.Tk):
             self.destroy()
     def refresh_disks(self):
         for w in self.diskrows.winfo_children(): w.destroy()
+        all_total=all_free=0
         for path in drives():
             try: total,used,free=shutil.disk_usage(path)
             except OSError: continue
-            tk.Label(self.diskrows,text=f'{path}   Voľné {fmt(free)} z {fmt(total)}',bg=PANEL,fg=TEXT,font=('Segoe UI',10),anchor='w').pack(fill='x')
-            ttk.Progressbar(self.diskrows,style='Wolf.Horizontal.TProgressbar',maximum=100,value=100*used/total if total else 0).pack(fill='x',pady=(3,7))
+            all_total+=total; all_free+=free
+            pct=100*used/total if total else 0
+            row=tk.Frame(self.diskrows,bg=PANEL); row.pack(fill='x',pady=(4,0))
+            tk.Label(row,text=f'{path}  •  {pct:.0f} % využité',bg=PANEL,fg=TEXT,font=('Segoe UI',11,'bold'),anchor='w').pack(fill='x')
+            tk.Label(row,text=f'Voľné {fmt(free)} z {fmt(total)}',bg=PANEL,fg=MUTED,font=('Segoe UI',10),anchor='w').pack(fill='x')
+            ttk.Progressbar(row,style='Wolf.Horizontal.TProgressbar',maximum=100,value=pct).pack(fill='x',pady=(5,8))
+        self.storage_summary.set(f'Celkovo {fmt(all_total)}  •  Voľné {fmt(all_free)}' if all_total else 'Žiadne dostupné lokálne disky')
     def invalidate(self):
-        self.items=[]; self.tree.delete(*self.tree.get_children()); self.cleanbtn.config(state='disabled'); self.status.set('Výber zmenený. Spusti novú analýzu.')
+        self.items=[]; self.reclaim.set('—'); self.tree.delete(*self.tree.get_children()); self.cleanbtn.config(state='disabled'); self.status.set('Výber zmenený. Spusti novú analýzu.')
     def launch(self,kind,fn):
         self.busy=True; self.netbtn.config(state='disabled'); self.updatebtn.config(state='disabled'); self.scanbtn.config(state='disabled'); self.cleanbtn.config(state='disabled')
         for cb in self.checks: cb.config(state='disabled')
@@ -406,7 +527,7 @@ class App(tk.Tk):
         if self.busy: return
         categories=[k for k,v in self.choices.items() if v.get()]
         if not categories: self.status.set('Vyber aspoň jednu kategóriu.'); return
-        self.items=[]; self.tree.delete(*self.tree.get_children()); self.status.set('Analyzujem vybrané kategórie…')
+        self.items=[]; self.reclaim.set('…'); self.tree.delete(*self.tree.get_children()); self.status.set('Analyzujem vybrané kategórie…')
         self.launch('scan',lambda: scan_selected(categories))
     def start_clean(self):
         if self.busy or not self.items: return
@@ -421,15 +542,16 @@ class App(tk.Tk):
                     self.cleanbtn.config(state='normal' if self.items else 'disabled'); self.handle_update(kind,data,error)
                     if kind=='update_download' and not error and self.update_pending: return
                     continue
-                if error: self.items=[]; self.status.set('Operácia zlyhala: '+error); messagebox.showerror('Chyba',error); continue
+                if error: self.items=[]; self.reclaim.set('—'); self.status.set('Operácia zlyhala: '+error); messagebox.showerror('Chyba',error); continue
                 if kind=='scan':
                     self.items,skipped=data
+                    self.reclaim.set(fmt(sum(x[3] for x in self.items)))
                     for category,root,p,size,*_ in self.items[:1000]: self.tree.insert('', 'end',values=(CATEGORIES[category],str(p.relative_to(root)),fmt(size)))
                     suffix=f' • Náhľad prvých 1 000' if len(self.items)>1000 else ''
                     self.status.set(f'Nájdené: {len(self.items)} súborov • {fmt(sum(x[3] for x in self.items))} • preskočené položky: {skipped}'+suffix)
                     if self.items: self.cleanbtn.config(state='normal')
                 else:
-                    count,total,skipped=data; self.items=[]; self.tree.delete(*self.tree.get_children()); self.refresh_disks(); self.status.set(f'Odstránené: {count} súborov • {fmt(total)} • neodstránené: {skipped}')
+                    count,total,skipped=data; self.reclaim.set('—'); self.last_clean.set(f'Posledné čistenie: {count} súborov • {fmt(total)}'); self.items=[]; self.tree.delete(*self.tree.get_children()); self.refresh_disks(); self.status.set(f'Odstránené: {count} súborov • {fmt(total)} • neodstránené: {skipped}')
         except queue.Empty: pass
         self.after(100,self.poll)
 
