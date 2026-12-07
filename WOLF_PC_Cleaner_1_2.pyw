@@ -1,3 +1,6 @@
+import sys
+if hasattr(sys, '_wolf_boot_stream'):
+    sys._wolf_boot_stream.write('Application entry reached\n')
 import os
 import stat
 import shutil
@@ -11,12 +14,9 @@ import re
 import socket
 import subprocess
 from pathlib import Path
-import tkinter as tk
-from tkinter import ttk, messagebox
 import wolf_update
-import wolf_defender
 
-BG='#101412'; PANEL='#1a211e'; GREEN='#92ed35'; TEXT='#e8eee8'; MUTED='#a4b2a7'
+BG='#0c1114'; PANEL='#151e22'; GREEN='#53FC18'; TEXT='#f1f5f4'; MUTED='#aab8bc'
 MIN_AGE=24*3600
 REPARSE=getattr(stat,'FILE_ATTRIBUTE_REPARSE_POINT',0x400)
 
@@ -73,56 +73,78 @@ def category_roots(category):
         for profile in subdirs(local/'Mozilla/Firefox/Profiles'):
             yield profile/'cache2'
 
-def scan_selected(categories):
-    results=[]; skipped=0; seen=set()
+def scan_selected(categories,progress=None,cancel=None):
+    results=[]; skipped=0; seen=set(); found_bytes=0
     for category in categories:
+        if cancel and cancel.is_set(): break
+        if progress: progress(category,len(results),found_bytes)
         for root in category_roots(category):
+            if cancel and cancel.is_set(): break
             if root in seen: continue
             seen.add(root)
             try: check_dir(root)
             except FileNotFoundError: continue
             except OSError: skipped+=1; continue
-            items,missed=scan(root); skipped+=missed
+            def report(n,size):
+                if progress: progress(category,len(results)+n,found_bytes+size)
+            items,missed=scan(root,cancel=cancel,progress=report,only_dmp=(category=='crash')); skipped+=missed
             if category=='crash': items=[x for x in items if x[0].suffix.lower()=='.dmp']
             results.extend((category,root,*item) for item in items)
+            found_bytes+=sum(x[1] for x in items)
+            if progress: progress(category,len(results),found_bytes)
     results.sort(key=lambda x:x[3],reverse=True)
     return results,skipped
 
-def clean_selected(items):
+def clean_selected(items,progress=None,cancel=None):
     count=total=skipped=0; grouped={}
     for category,root,*item in items:
         grouped.setdefault((category,root),[]).append(tuple(item))
+    done=0; target=len(items)
     for (category,root),files in grouped.items():
+        if cancel and cancel.is_set(): skipped+=len(files); continue
         # Re-evaluate the exact approved root and never follow redirected folders.
         try:
             if root not in set(category_roots(category)): raise OSError('Nepovolená cesta')
             check_dir(root)
-        except OSError: skipped+=len(files); continue
-        a,b,c=clean(root,files); count+=a; total+=b; skipped+=c
+        except OSError:
+            skipped+=len(files); done+=len(files)
+            if progress: progress(category,done,target)
+            continue
+        def report(n):
+            if progress: progress(category,done+n,target)
+        a,b,c=clean(root,files,report,cancel); count+=a; total+=b; skipped+=c
+        done+=len(files)
     return count,total,skipped
 
-def scan(root):
-    items=[]; skipped=0; cutoff=time.time()-MIN_AGE
+def scan(root,cancel=None,progress=None,only_dmp=False):
+    items=[]; skipped=0; cutoff=time.time()-MIN_AGE; size_sum=0; last_report=0
     stack=[root]
     while stack:
+        if cancel and cancel.is_set(): break
         folder=stack.pop()
         try:
             if not stat.S_ISDIR(safe_stat(folder).st_mode): continue
             with os.scandir(folder) as entries:
                 for e in entries:
+                    if cancel and cancel.is_set(): break
                     p=Path(e.path)
                     try:
                         s=safe_stat(p)
                         if stat.S_ISDIR(s.st_mode): stack.append(p)
                         elif stat.S_ISREG(s.st_mode) and s.st_mtime<cutoff and s.st_nlink==1:
-                            items.append((p,s.st_size,s.st_mtime_ns,s.st_ino))
+                            if only_dmp and p.suffix.lower()!='.dmp': continue
+                            items.append((p,s.st_size,s.st_mtime_ns,s.st_ino)); size_sum+=s.st_size
+                            if progress and time.monotonic()-last_report>=0.1:
+                                progress(len(items),size_sum); last_report=time.monotonic()
                     except OSError: skipped+=1
         except OSError: skipped+=1
     return items,skipped
 
-def clean(root,items):
+def clean(root,items,progress=None,cancel=None):
     count=total=skipped=0
-    for p,size,mtime,ino in items:
+    for index,(p,size,mtime,ino) in enumerate(items):
+        if cancel and cancel.is_set():
+            skipped+=len(items)-index; break
         try:
             if root not in p.parents: raise OSError('Mimo povoleného priečinka')
             # Recheck path and file immediately before deletion.
@@ -133,6 +155,7 @@ def clean(root,items):
                 raise OSError('Súbor sa zmenil')
             p.unlink(); count+=1; total+=size
         except OSError: skipped+=1
+        if progress: progress(index+1)
     return count,total,skipped
 
 def drives():
@@ -277,160 +300,38 @@ def flush_dns():
         raise OSError(f'Windows odmietol vyčistenie DNS (kód {code}).')
     return 'DNS cache bola vyčistená. Windows ju automaticky obnoví podľa potreby. Zopakuj diagnostiku. Táto operácia nezvyšuje rýchlosť linky.'
 
-class App(tk.Tk):
-    def __init__(self):
-        super().__init__(); self.title(f'PTGamingSK | WOLF PC Cleaner {wolf_update.VERSION}'); self.geometry('930x760'); self.minsize(750,620); self.configure(bg=BG)
-        self.items=[]; self.root_path=None; self.busy=False; self.results=queue.Queue(); self.update_manual=False; self.update_pending=False; self.netwin=None
-        style=ttk.Style(self); style.theme_use('clam'); style.configure('Wolf.Horizontal.TProgressbar',troughcolor='#303932',background=GREEN,bordercolor=PANEL,lightcolor=GREEN,darkcolor=GREEN)
-        style.configure('Treeview',background=PANEL,fieldbackground=PANEL,foreground=TEXT,rowheight=24,borderwidth=0); style.configure('Treeview.Heading',background='#303932',foreground=TEXT); style.map('Treeview',background=[('selected','#3a5427')])
-        def label(parent,text,size=11,color=TEXT,bg=BG): return tk.Label(parent,text=text,font=('Segoe UI',size),fg=color,bg=bg,anchor='w')
-        top=tk.Frame(self,bg=BG); top.pack(fill='x',padx=24,pady=(20,12)); label(top,'WOLF PC CLEANER',25,GREEN).pack(anchor='w'); label(top,f'PTGamingSK  /  WOLF EDITION  •  v{wolf_update.VERSION}',10,MUTED).pack(anchor='w')
-        tools=tk.Frame(top,bg=BG); tools.pack(anchor='e')
-        tk.Button(tools,text='Ochrana počítača',command=lambda: wolf_defender.show(self),bg='#303932',fg=GREEN,relief='flat',padx=10,pady=5).pack(side='left',padx=(0,8))
-        self.updatebtn=tk.Button(tools,text='Skontrolovať aktualizácie',command=lambda: self.start_update(True),bg='#303932',fg=TEXT,relief='flat',padx=10,pady=5); self.updatebtn.pack(side='left')
-        self.update_status=tk.StringVar(value='Aktualizácie • GitHub'); tk.Label(top,textvariable=self.update_status,bg=BG,fg=MUTED,font=('Segoe UI',9),anchor='e').pack(anchor='e')
-        self.diskbox=tk.Frame(self,bg=PANEL); self.diskbox.pack(fill='x',padx=24,pady=5)
-        self.storage_title=label(self.diskbox,'ÚLOŽISKO',11,GREEN,PANEL); self.storage_title.pack(anchor='w',padx=14,pady=(10,4)); self.diskrows=tk.Frame(self.diskbox,bg=PANEL); self.diskrows.pack(fill='x',padx=14,pady=(0,12))
-        options=tk.Frame(self,bg=PANEL); options.pack(fill='x',padx=24,pady=(8,0))
-        label(options,'KATEGÓRIE ČISTENIA',11,GREEN,PANEL).grid(row=0,column=0,columnspan=2,sticky='w',padx=12,pady=(8,2))
-        self.choices={}; self.checks=[]
-        for i,(key,name) in enumerate(CATEGORIES.items()):
-            var=tk.BooleanVar(value=key=='temp'); self.choices[key]=var
-            cb=tk.Checkbutton(options,text=name,variable=var,command=self.invalidate,bg=PANEL,fg=TEXT,selectcolor=BG,activebackground=PANEL,activeforeground=GREEN,font=('Segoe UI',10),anchor='w')
-            cb.grid(row=1+i//2,column=i%2,sticky='w',padx=12,pady=2); self.checks.append(cb)
-        label(options,'Cache sa môže obnoviť. Pred čistením zatvor prehliadače a hry.',9,MUTED,PANEL).grid(row=4,column=0,columnspan=2,sticky='w',padx=12,pady=(2,8))
-        actions=tk.Frame(self,bg=BG); actions.pack(fill='x',padx=24,pady=12)
-        self.scanbtn=tk.Button(actions,text='Analyzovať vybrané kategórie',command=self.start_scan,bg=GREEN,fg=BG,activebackground='#b1ff62',font=('Segoe UI',11,'bold'),relief='flat',padx=12,pady=8); self.scanbtn.pack(side='left')
-        self.cleanbtn=tk.Button(actions,text='Vyčistiť nájdené súbory',command=self.start_clean,bg='#303932',fg=TEXT,disabledforeground='#788078',font=('Segoe UI',11),relief='flat',padx=12,pady=8,state='disabled'); self.cleanbtn.pack(side='left',padx=8)
-        self.netbtn=tk.Button(actions,text='Optimalizácia internetu',command=self.show_network,bg='#303932',fg=GREEN,font=('Segoe UI',10),relief='flat',padx=10,pady=8); self.netbtn.pack(side='left')
-        self.status=tk.StringVar(value='Pripravené. Analýza nič nevymaže.'); tk.Label(self,textvariable=self.status,bg=BG,fg=GREEN,font=('Segoe UI',11),anchor='w',wraplength=760,justify='left').pack(fill='x',padx=24)
-        label(self,'NÁHĽAD  /  súbory staršie ako 24 hodín',10,MUTED).pack(anchor='w',padx=24,pady=(10,4))
-        table=tk.Frame(self,bg=BG); table.pack(fill='both',expand=True,padx=24,pady=(0,10)); self.tree=ttk.Treeview(table,columns=('category','file','size'),show='headings'); self.tree.heading('category',text='Kategória'); self.tree.column('category',width=180); self.tree.heading('file',text='Súbor'); self.tree.heading('size',text='Veľkosť'); self.tree.column('file',width=440); self.tree.column('size',width=100,anchor='e',stretch=False); sb=ttk.Scrollbar(table,orient='vertical',command=self.tree.yview); self.tree.configure(yscrollcommand=sb.set); self.tree.pack(side='left',fill='both',expand=True); sb.pack(side='right',fill='y')
-        label(self,'Iba vybrané používateľské cache a dočasné súbory. Bez registra, hesiel a histórie prehliadania.',10,MUTED).pack(anchor='w',padx=24,pady=(0,12))
-        self.refresh_disks(); self.after(100,self.poll); self.after(900,lambda: self.start_update(False)); self.protocol("WM_DELETE_WINDOW",self.close_window)
-    def show_network(self):
-        if self.busy or self.update_pending: return
-        if self.netwin is not None:
-            self.netwin.lift(); return
-        win=tk.Toplevel(self); self.netwin=win
-        win.title('WOLF Internet Optimizer'); win.geometry('660x490'); win.minsize(480,380)
-        win.configure(bg=BG); win.transient(self); win.grab_set()
-        tk.Label(win,text='WOLF INTERNET OPTIMIZER',bg=BG,fg=GREEN,font=('Segoe UI',20,'bold'),anchor='w').pack(fill='x',padx=20,pady=(18,4))
-        tk.Label(win,text='Diagnostika a bezpečná údržba pripojenia',bg=BG,fg=MUTED,font=('Segoe UI',10),anchor='w').pack(fill='x',padx=20,pady=(0,12))
-        row=tk.Frame(win,bg=BG); row.pack(fill='x',padx=20,pady=(0,12))
-        frame=tk.Frame(win,bg=PANEL); frame.pack(fill='both',expand=True,padx=20,pady=(0,10))
-        output=tk.Text(frame,bg=PANEL,fg=TEXT,insertbackground=GREEN,font=('Segoe UI',11),wrap='word',relief='flat',padx=12,pady=12)
-        scroll=ttk.Scrollbar(frame,orient='vertical',command=output.yview)
-        output.config(yscrollcommand=scroll.set); output.pack(side='left',fill='both',expand=True); scroll.pack(side='right',fill='y')
-        def write(text):
-            output.config(state='normal'); output.delete('1.0','end'); output.insert('end',text); output.config(state='disabled')
-        write('Spusti diagnostiku alebo vyčisti DNS cache pri problémoch s načítavaním stránok. Test odošle päť pingov na 1.1.1.1, overí TCP a preklad DNS. Bez automatických zmien nastavení siete.')
-        pending=queue.Queue(); running=False
-        def poll_network():
-            nonlocal running
-            if self.netwin is not win: return
-            try:
-                result=pending.get_nowait()
-            except queue.Empty:
-                self.after(100,poll_network); return
-            running=False; write(result)
-            for btn in (testbtn,dnsbtn): btn.config(state='normal')
-        def run(fn):
-            nonlocal running
-            if running: return
-            running=True
-            for btn in (testbtn,dnsbtn): btn.config(state='disabled')
-            write('Pracujem…')
-            def worker():
-                try: pending.put(fn())
-                except Exception as e: pending.put('Operácia zlyhala: '+str(e))
-            threading.Thread(target=worker,daemon=True).start()
-            self.after(100,poll_network)
-        def confirm_dns():
-            if messagebox.askyesno('Čistenie DNS','Vyčistiť dočasnú DNS cache Windows? Windows môže zobraziť potvrdenie UAC iba pre túto operáciu. Nastavenia DNS serverov sa nezmenia.',parent=win):
-                run(flush_dns)
-        testbtn=tk.Button(row,text='Otestovať pripojenie',command=lambda: run(diagnose_network),bg=GREEN,fg=BG,relief='flat',padx=12,pady=8,font=('Segoe UI',10,'bold')); testbtn.pack(side='left')
-        dnsbtn=tk.Button(row,text='Vyčistiť DNS cache',command=confirm_dns,bg='#303932',fg=TEXT,relief='flat',padx=12,pady=8,font=('Segoe UI',10)); dnsbtn.pack(side='left',padx=8)
-        tk.Label(win,text='Bez zmien registra, adaptéra, firewallu alebo DNS serverov.',bg=BG,fg=MUTED,wraplength=440,justify='left').pack(anchor='w',padx=20,pady=(0,14))
-        def close():
-            self.netwin=None; win.destroy()
-        win.protocol('WM_DELETE_WINDOW',close)
-    def close_window(self):
-        if self.update_pending:
-            messagebox.showinfo('Aktualizácia','Prebieha sťahovanie aktualizácie. Po dokončení sa aplikácia reštartuje.'); return
-        self.destroy()
-    def start_update(self,manual):
-        if self.netwin is not None:
-            if not manual: self.after(1000,lambda: self.start_update(False))
-            return
-        if self.busy or self.update_pending: return
-        self.update_manual=manual; self.update_status.set('Kontrolujem aktualizácie…'); self.launch('update_check',wolf_update.check)
-    def handle_update(self,kind,data,error):
-        if error:
-            self.update_pending=False; self.update_status.set('Aktualizácie: '+error[:110])
-            if self.update_manual or kind=='update_download': messagebox.showerror('Aktualizácia',error)
-            return
-        if kind=='update_check':
-            if data is None:
-                self.update_status.set('Máš najnovšiu verziu.')
-                if self.update_manual: messagebox.showinfo('Aktualizácia','Máš najnovšiu verziu.')
-                return
-            self.update_status.set('Dostupná verzia '+data['version'])
-            if not getattr(__import__('sys'),'frozen',False):
-                messagebox.showinfo('Aktualizácia','Automatická inštalácia funguje iba v hotovom EXE.'); return
-            if messagebox.askyesno('Nová verzia',f"Dostupná verzia {data['version']} ({fmt(data['size'])}). Stiahnuť, nainštalovať a reštartovať aplikáciu?"):
-                self.update_pending=True; self.update_status.set('Sťahujem a overujem aktualizáciu…'); self.launch('update_download',lambda: wolf_update.download(data))
-        else:
-            try:
-                wolf_update.install(data)
-            except Exception as e:
-                self.update_pending=False; self.update_status.set('Inštalácia zlyhala.'); messagebox.showerror('Aktualizácia',str(e)); return
-            self.destroy()
-    def refresh_disks(self):
-        for w in self.diskrows.winfo_children(): w.destroy()
-        for path in drives():
-            try: total,used,free=shutil.disk_usage(path)
-            except OSError: continue
-            tk.Label(self.diskrows,text=f'{path}   Voľné {fmt(free)} z {fmt(total)}',bg=PANEL,fg=TEXT,font=('Segoe UI',10),anchor='w').pack(fill='x')
-            ttk.Progressbar(self.diskrows,style='Wolf.Horizontal.TProgressbar',maximum=100,value=100*used/total if total else 0).pack(fill='x',pady=(3,7))
-    def invalidate(self):
-        self.items=[]; self.tree.delete(*self.tree.get_children()); self.cleanbtn.config(state='disabled'); self.status.set('Výber zmenený. Spusti novú analýzu.')
-    def launch(self,kind,fn):
-        self.busy=True; self.netbtn.config(state='disabled'); self.updatebtn.config(state='disabled'); self.scanbtn.config(state='disabled'); self.cleanbtn.config(state='disabled')
-        for cb in self.checks: cb.config(state='disabled')
-        def work():
-            try: self.results.put((kind,fn(),None))
-            except Exception as e: self.results.put((kind,None,str(e)))
-        threading.Thread(target=work,daemon=True).start()
-    def start_scan(self):
-        if self.busy: return
-        categories=[k for k,v in self.choices.items() if v.get()]
-        if not categories: self.status.set('Vyber aspoň jednu kategóriu.'); return
-        self.items=[]; self.tree.delete(*self.tree.get_children()); self.status.set('Analyzujem vybrané kategórie…')
-        self.launch('scan',lambda: scan_selected(categories))
-    def start_clean(self):
-        if self.busy or not self.items: return
-        if not messagebox.askyesno('Potvrdenie čistenia',f'Natrvalo odstrániť {len(self.items)} nájdených súborov ({fmt(sum(x[3] for x in self.items))})?\n\nPred čistením ulož prácu a zatvor ostatné aplikácie. Súbory nepôjdu do Koša.'): return
-        self.status.set('Čistím potvrdené súbory…'); items=list(self.items); self.launch('clean',lambda: clean_selected(items))
-    def poll(self):
+if __name__=='__main__':
+    import sys
+    import traceback
+    import faulthandler
+    log_path=Path(os.environ.get('LOCALAPPDATA') or tempfile.gettempdir())/'PTGamingSK'/'WOLF PC Cleaner'/'startup.log'
+    log=None
+    try:
+        log_path.parent.mkdir(parents=True,exist_ok=True)
+        log=log_path.open('w',encoding='utf-8',buffering=1)
+    except OSError:
         try:
-            while True:
-                kind,data,error=self.results.get_nowait(); self.busy=False; self.netbtn.config(state='normal'); self.updatebtn.config(state='normal'); self.scanbtn.config(state='normal')
-                for cb in self.checks: cb.config(state='normal')
-                if kind.startswith('update_'):
-                    self.cleanbtn.config(state='normal' if self.items else 'disabled'); self.handle_update(kind,data,error)
-                    if kind=='update_download' and not error and self.update_pending: return
-                    continue
-                if error: self.items=[]; self.status.set('Operácia zlyhala: '+error); messagebox.showerror('Chyba',error); continue
-                if kind=='scan':
-                    self.items,skipped=data
-                    for category,root,p,size,*_ in self.items[:1000]: self.tree.insert('', 'end',values=(CATEGORIES[category],str(p.relative_to(root)),fmt(size)))
-                    suffix=f' • Náhľad prvých 1 000' if len(self.items)>1000 else ''
-                    self.status.set(f'Nájdené: {len(self.items)} súborov • {fmt(sum(x[3] for x in self.items))} • preskočené položky: {skipped}'+suffix)
-                    if self.items: self.cleanbtn.config(state='normal')
-                else:
-                    count,total,skipped=data; self.items=[]; self.tree.delete(*self.tree.get_children()); self.refresh_disks(); self.status.set(f'Odstránené: {count} súborov • {fmt(total)} • neodstránené: {skipped}')
-        except queue.Empty: pass
-        self.after(100,self.poll)
-
-if __name__=='__main__': App().mainloop()
+            log_path=Path(tempfile.gettempdir())/'WOLF-PC-Cleaner-startup.log'
+            log=log_path.open('w',encoding='utf-8',buffering=1)
+        except OSError:
+            pass
+    if log is not None:
+        log.write('WOLF PC Cleaner '+wolf_update.VERSION+' startup\n')
+        faulthandler.enable(log)
+        if sys.stdout is None: sys.stdout=log
+        if sys.stderr is None: sys.stderr=log
+    try:
+        import wolf_qt
+        if log is not None:
+            from PySide6.QtCore import qInstallMessageHandler
+            def qt_message(mode,context,message):
+                log.write(str(mode)+': '+message+'\n')
+            qInstallMessageHandler(qt_message)
+            log.write('Qt imported\n')
+        sys.exit(wolf_qt.run(sys.modules[__name__]))
+    except Exception:
+        if log is not None:
+            traceback.print_exc(file=log)
+        if os.name=='nt' and '--self-test' not in sys.argv:
+            ctypes.windll.user32.MessageBoxW(None,'Program sa nepodarilo spustiť. Diagnostika: '+str(log_path),'WOLF PC Cleaner',0x10)
+        sys.exit(1)
