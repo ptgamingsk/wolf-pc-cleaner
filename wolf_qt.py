@@ -361,6 +361,9 @@ class Dashboard(QMainWindow):
 
 def run(backend):
     testing='--self-test' in sys.argv
+    if sys.platform=='win32':
+        try: ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('PTGamingSK.WOLF.PCCleaner')
+        except Exception: pass
     app=QApplication([sys.argv[0]] if testing else sys.argv); app.setApplicationName('WOLF PC Cleaner'); app.setStyle('Fusion')
     dashboard=Dashboard(backend,check_updates=not testing,remember=not testing); dashboard.show()
     if testing:

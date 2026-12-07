@@ -5,6 +5,8 @@ on:
       - '**.py'
       - '**.pyw'
       - '.github/workflows/dashboard-check.yml'
+      - 'installer.iss'
+      - 'build_setup.ps1'
   workflow_dispatch:
 permissions:
   contents: read
@@ -51,11 +53,13 @@ jobs:
         run: |
           python WOLF_PC_Cleaner_1_2.pyw --self-test "$env:RUNNER_TEMP\wolf-native-test.txt"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ((Get-Content -LiteralPath "$env:RUNNER_TEMP\wolf-native-test.txt" -Raw) -ne 'WOLF 2.0.4 OK') { throw 'Native Qt test failed' }
+          if ((Get-Content -LiteralPath "$env:RUNNER_TEMP\wolf-native-test.txt" -Raw) -ne 'WOLF 2.0.5 OK') { throw 'Native Qt test failed' }
       - name: Build test executable
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --noupx --exclude-module tkinter --runtime-hook wolf_boot_log.py --name 'WOLF PC Cleaner' WOLF_PC_Cleaner_1_2.pyw
+          python build_wolf_icon.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --noupx --exclude-module tkinter --runtime-hook wolf_boot_log.py --icon wolf.ico --name 'WOLF PC Cleaner' WOLF_PC_Cleaner_1_2.pyw
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python Priprav_aktualizaciu.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -76,11 +80,40 @@ jobs:
           $log = Join-Path $env:LOCALAPPDATA 'PTGamingSK/WOLF PC Cleaner/startup.log'
           if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log }
           if ($p.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $marker)) { throw "EXE launch failed: $($p.ExitCode)" }
-          if ((Get-Content -LiteralPath $marker -Raw) -ne 'WOLF 2.0.4 OK') { throw 'Unexpected self-test result' }
+          if ((Get-Content -LiteralPath $marker -Raw) -ne 'WOLF 2.0.5 OK') { throw 'Unexpected self-test result' }
+      - name: Build Windows Setup
+        shell: pwsh
+        run: ./build_setup.ps1
+      - name: Test installation, installed EXE and uninstall
+        shell: pwsh
+        run: |
+          $version = python -c "from wolf_update import VERSION; print(VERSION)"
+          $setup = (Resolve-Path "release/v$version/WOLF-PC-Cleaner-Setup.exe").Path
+          $dir = Join-Path $env:RUNNER_TEMP 'WolfInstallTest'
+          $p = Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS',('/DIR="' + $dir + '"')) -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "Setup failed: $($p.ExitCode)" }
+          $exe = Join-Path $dir 'WOLF-PC-Cleaner.exe'
+          if (-not (Test-Path -LiteralPath $exe)) { throw 'Installed EXE missing' }
+          $marker = Join-Path $env:RUNNER_TEMP 'wolf-installed-test.txt'
+          $p = Start-Process -FilePath $exe -ArgumentList @('--self-test', ('"' + $marker + '"')) -PassThru
+          if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; throw 'Installed EXE timed out' }
+          if ($p.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $marker)) { throw "Installed EXE failed: $($p.ExitCode)" }
+          if ((Get-Content -LiteralPath $marker -Raw) -ne "WOLF $version OK") { throw 'Installed version mismatch' }
+          $uninstall = Join-Path $dir 'unins000.exe'
+          $p = Start-Process -FilePath $uninstall -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -PassThru -Wait
+          if ($p.ExitCode -ne 0 -or (Test-Path -LiteralPath $exe)) { throw 'Uninstall failed' }
       - uses: actions/upload-artifact@v4
         with:
           name: WOLF-PC-Cleaner-Qt-Preview
-          path: release/v*/*
+          path: |
+            release/v*/WOLF-PC-Cleaner.exe
+            release/v*/wolf-update.json
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WOLF-PC-Cleaner-Setup
+          path: release/v*/WOLF-PC-Cleaner-Setup.exe
           if-no-files-found: error
 
   folder-preview:
@@ -96,7 +129,9 @@ jobs:
       - name: Build portable folder with separate Qt libraries
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --onedir --console --debug=bootloader --noupx --exclude-module tkinter --runtime-hook wolf_boot_log.py --name 'WOLF PC Cleaner' WOLF_PC_Cleaner_1_2.pyw
+          python build_wolf_icon.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m PyInstaller --noconfirm --clean --onedir --console --debug=bootloader --noupx --exclude-module tkinter --runtime-hook wolf_boot_log.py --icon wolf.ico --name 'WOLF PC Cleaner' WOLF_PC_Cleaner_1_2.pyw
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify actual portable EXE starts
         shell: pwsh
@@ -116,7 +151,7 @@ jobs:
             if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log }
           }
           if ($p.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $marker)) { throw "Portable EXE launch failed: $($p.ExitCode)" }
-          if ((Get-Content -LiteralPath $marker -Raw) -ne 'WOLF 2.0.4 OK') { throw 'Unexpected self-test result' }
+          if ((Get-Content -LiteralPath $marker -Raw) -ne 'WOLF 2.0.5 OK') { throw 'Unexpected self-test result' }
       - uses: actions/upload-artifact@v4
         with:
           name: WOLF-PC-Cleaner-Portable-Folder
