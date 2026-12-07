@@ -7,6 +7,8 @@ import sys
 import threading
 import time
 import datetime
+import json
+from wolf_monitor import NvidiaMonitor
 from PySide6.QtCore import Qt, QSize, QTimer, QByteArray, QSettings, QUrl
 from PySide6.QtGui import QPixmap, QIcon, QPainter, QColor, QDesktopServices
 from PySide6.QtSvg import QSvgRenderer
@@ -182,8 +184,12 @@ class Dashboard(QMainWindow):
         self.system_panel=panel(); sl=QVBoxLayout(self.system_panel); sl.addWidget(label('Využitie systémových prostriedkov','heading'))
         self.cpu_text=label('CPU: —'); self.cpu_bar=QProgressBar(); self.cpu_bar.setRange(0,100); sl.addWidget(self.cpu_text); sl.addWidget(self.cpu_bar)
         self.ram_text=label('RAM: —'); self.ram_bar=QProgressBar(); self.ram_bar.setRange(0,100); sl.addWidget(self.ram_text); sl.addWidget(self.ram_bar)
+        self.gpu_text=label('GPU NVIDIA: —'); self.gpu_text.setWordWrap(True); sl.addWidget(self.gpu_text)
+        self.gpu_bar=QProgressBar(); self.gpu_bar.setRange(0,100); sl.addWidget(self.gpu_bar); self.gpu_bar.hide()
+        self.cpu_temp=label('Teplota CPU: nedostupná bez podporovaného senzora','muted'); sl.addWidget(self.cpu_temp)
+        self.gpu_monitor=NvidiaMonitor() if remember else None
         self.overview_history=label('Posledné čistenie: zatiaľ nevykonané','muted'); sl.addWidget(self.overview_history)
-        sl.addWidget(button('Otvoriť čistenie',lambda:self.set_page('clean'),'clean',True)); self.body.addWidget(self.system_panel)
+        sl.addWidget(button('Otvoriť čistenie',lambda:self.set_page('clean'),'clean',True)); sl.addWidget(button('História čistenia',self.show_history)); sl.addWidget(button('Správca štartu Windows',self.show_startup)); self.body.addWidget(self.system_panel)
         self.sections=QGridLayout(); self.sections.setSpacing(9); self.body.addLayout(self.sections)
         self.storage=panel(); st=QVBoxLayout(self.storage); st.setContentsMargins(14,12,14,12); st.setSpacing(5)
         stitle=QHBoxLayout(); stitle.addWidget(icon_label('disk')); stitle.addWidget(label('Úložisko','heading')); stitle.addStretch(); st.addLayout(stitle)
@@ -336,7 +342,7 @@ class Dashboard(QMainWindow):
             count,total,skipped=data; self.invalidate(); self.refresh_disks()
             msg=f'Odstránené: {count} súborov • {self.backend.fmt(total)} • neodstránené: {skipped}'
             if self.cancel.is_set(): msg='Čistenie zastavené • '+msg
-            self.last_clean.setText(msg); self.status.setText(msg); self.record('last_clean',self.clean_date,'Posledné čistenie: '); self.overview_history.setText(self.clean_date.text()+' • '+self.backend.fmt(total)); self.notify(msg)
+            self.last_clean.setText(msg); self.status.setText(msg); self.record('last_clean',self.clean_date,'Posledné čistenie: '); self.overview_history.setText(self.clean_date.text()+' • '+self.backend.fmt(total)); self.append_history(count,total,skipped,self.cancel.is_set()); self.notify(msg)
         elif kind=='update_check':
             if data is None:
                 self.update_status.setText('Máš najnovšiu verziu.')
@@ -428,6 +434,61 @@ class Dashboard(QMainWindow):
         self.scan_date.setText('Posledná analýza: '+self.pref('last_scan','—'))
         self.clean_date.setText('Posledné čistenie: '+self.pref('last_clean','—'))
         self.overview_history.setText(self.clean_date.text())
+        self.refresh_history_summary()
+    def history_rows(self):
+        try:
+            rows=json.loads(self.pref('history_v1','[]'))
+            return [r for r in rows if isinstance(r,dict) and isinstance(r.get('time'),str) and all(type(r.get(k)) is int and r[k]>=0 for k in ('count','bytes','skipped'))][-200:]
+        except (ValueError,TypeError): return []
+    def append_history(self,count,total,skipped,cancelled):
+        rows=self.history_rows()
+        rows.append(dict(time=datetime.datetime.now().strftime('%d.%m.%Y %H:%M'),count=count,bytes=total,skipped=skipped,cancelled=bool(cancelled)))
+        self.save_pref('history_v1',json.dumps(rows[-200:],ensure_ascii=False))
+        for key,value in [('history_count',1),('history_files',count),('history_bytes',total)]:
+            # Store large counters as decimal strings to avoid 32-bit conversion.
+            try: previous=max(0,int(self.pref(key,'0')))
+            except ValueError: previous=0
+            self.save_pref(key,str(previous+value))
+        self.refresh_history_summary()
+    def refresh_history_summary(self):
+        self.overview_history.setText(self.clean_date.text()+' • Celkovo uvoľnené: '+self.backend.fmt(int(self.pref('history_bytes','0'))) if self.pref('history_bytes','0').isdigit() else self.clean_date.text())
+    def show_history(self):
+        d=QDialog(self); d.setWindowTitle('WOLF • História čistenia'); d.resize(760,470)
+        l=QVBoxLayout(d); l.addWidget(label('História čistenia','heading'))
+        l.addWidget(label('Operácie: '+self.pref('history_count','0')+' • Súbory: '+self.pref('history_files','0')))
+        l.addWidget(label('Celkovo uvoľnené: '+self.backend.fmt(int(self.pref('history_bytes','0'))) if self.pref('history_bytes','0').isdigit() else '—','value'))
+        t=QTableWidget(0,5); t.setHorizontalHeaderLabels(['Dátum','Súbory','Uvoľnené','Preskočené','Stav'])
+        t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        rows=self.history_rows()[::-1]; t.setRowCount(len(rows))
+        for i,r in enumerate(rows):
+            for j,v in enumerate((r['time'],str(r['count']),self.backend.fmt(r['bytes']),str(r['skipped']),'Zastavené' if r.get('cancelled') else 'Dokončené')):
+                t.setItem(i,j,QTableWidgetItem(v))
+        t.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch); l.addWidget(t,1)
+        l.addWidget(label('Lokálna história od v2.0.7 • posledných 200 operácií.','muted'))
+        l.addWidget(button('Zatvoriť',d.accept,primary=True)); d.exec()
+    def show_startup(self):
+        d=QDialog(self); d.setWindowTitle('WOLF • Správca štartu Windows'); d.resize(780,480)
+        l=QVBoxLayout(d); l.addWidget(label('Aplikácie pri štarte Windows','heading'))
+        hint=label('Prehľad položiek registra Run (nie úplný zoznam ani potvrdenie, že sú povolené). Zmeny vykonaj bezpečne v nastaveniach Windows.','muted'); hint.setWordWrap(True); l.addWidget(hint)
+        t=QTableWidget(0,3); t.setHorizontalHeaderLabels(['Názov','Rozsah','Príkaz'])
+        t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        rows=[]
+        if sys.platform=='win32':
+            import winreg
+            for hive,scope,view in [(winreg.HKEY_CURRENT_USER,'Používateľ',0),(winreg.HKEY_LOCAL_MACHINE,'Počítač 64-bit',winreg.KEY_WOW64_64KEY),(winreg.HKEY_LOCAL_MACHINE,'Počítač 32-bit',winreg.KEY_WOW64_32KEY)]:
+                try:
+                    with winreg.OpenKey(hive,r'Software\Microsoft\Windows\CurrentVersion\Run',0,winreg.KEY_READ|view) as key:
+                        for i in range(winreg.QueryInfoKey(key)[1]):
+                            name,val,kind=winreg.EnumValue(key,i)
+                            if kind in (winreg.REG_SZ,winreg.REG_EXPAND_SZ): rows.append((name,scope,str(val)))
+                except OSError: continue
+        t.setRowCount(len(rows))
+        for i,row in enumerate(rows):
+            for j,v in enumerate(row): t.setItem(i,j,QTableWidgetItem(v))
+        t.horizontalHeader().setSectionResizeMode(0,QHeaderView.ResizeMode.ResizeToContents); t.horizontalHeader().setSectionResizeMode(2,QHeaderView.ResizeMode.Stretch)
+        l.addWidget(t,1)
+        l.addWidget(button('Otvoriť nastavenia spúšťania Windows',lambda:QDesktopServices.openUrl(QUrl('ms-settings:startupapps')),primary=True))
+        l.addWidget(button('Zatvoriť',d.accept)); d.exec()
     def notify(self,msg):
         if self.tray and self.pref('notifications',True):
             self.tray.showMessage('WOLF PC Cleaner',msg,QSystemTrayIcon.MessageIcon.Information,5000)
@@ -448,6 +509,16 @@ class Dashboard(QMainWindow):
                 if dt>0:
                     pct=max(0,min(100,round(100*(dt-di)/dt))); self.cpu_bar.setValue(pct); self.cpu_text.setText(f'CPU: {pct} %')
             self.cpu_previous=now
+        samples=self.gpu_monitor.sample() if self.gpu_monitor else []
+        if samples:
+            parts=[]
+            for name,load,temp in samples:
+                parts.append(name+' • '+(str(load)+' %' if load is not None else 'využitie nedostupné')+' • '+(str(temp)+' °C' if temp is not None else 'teplota nedostupná'))
+            self.gpu_text.setText('\n'.join(parts))
+            load=samples[0][1]; self.gpu_bar.setVisible(load is not None)
+            if load is not None: self.gpu_bar.setValue(load)
+        else:
+            self.gpu_text.setText('GPU: údaje NVIDIA NVML nie sú dostupné'); self.gpu_bar.hide()
     def apply_theme(self):
         theme=self.pref('theme','wolf')
         if theme=='dark':
@@ -481,6 +552,7 @@ class Dashboard(QMainWindow):
             cb=QCheckBox(name); cb.setChecked(self.pref(key,default)); cb.toggled.connect(lambda v:self.save_pref(key,v)); l.addWidget(cb); t=label(description,'muted'); t.setWordWrap(True); l.addWidget(t); self.pref_widgets[key]=(cb,default)
         general=group('Všeobecné nastavenia')
         general.addWidget(label('Jazyk: slovenčina • ďalšie preklady v príprave','muted'))
+        general.addWidget(button('Správca štartu Windows',self.show_startup))
         general.addWidget(label('Vzhľad')); self.theme_combo=QComboBox()
         for text,key in [('WOLF EDITION','wolf'),('Tmavý','dark'),('Svetlý','light')]: self.theme_combo.addItem(text,key)
         self.theme_combo.setCurrentIndex(max(0,self.theme_combo.findData(self.pref('theme','wolf'))))
@@ -492,7 +564,7 @@ class Dashboard(QMainWindow):
         setting(updates,'auto_check','Automatická kontrola aktualizácií',True,'Kontrola pri spustení programu.')
         setting(updates,'auto_download','Automatické sťahovanie aktualizácií',False,'Stiahne a overí novú verziu, inštaláciu musíš potvrdiť.')
         updates.addWidget(label('Verzia: '+wolf_update.VERSION,'value'))
-        cleaning=group('Nastavenia čistenia')
+        cleaning=group('Nastavenia čistenia'); cleaning.addWidget(button('História čistenia',self.show_history))
         cleaning.addWidget(label('Potvrdenie pred čistením: vždy zapnuté','muted'))
         setting(cleaning,'remember_categories','Zapamätať kategórie čistenia',True,'Uloží vybrané kategórie pri zmene výberu.')
         about=group('O programe'); about.addWidget(label('WOLF PC CLEANER • WOLF EDITION','value')); about.addWidget(label('Vyvinul: Pavol Tichy – PTGamingSK')); about.addWidget(label('© 2026 PTGamingSK')); about.addWidget(button('Oficiálna webová stránka',lambda:QDesktopServices.openUrl(QUrl('https://ptgamingsk.github.io/'))))
@@ -510,6 +582,7 @@ class Dashboard(QMainWindow):
             if self.pref('geometry_enabled',True): self.settings_store.setValue('geometry',self.saveGeometry())
             else: self.settings_store.remove('geometry')
         if self.tray: self.tray.hide()
+        if self.gpu_monitor: self.gpu_monitor.close()
         super().closeEvent(event)
 
 def run(backend):
