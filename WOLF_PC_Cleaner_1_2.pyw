@@ -73,43 +73,57 @@ def category_roots(category):
         for profile in subdirs(local/'Mozilla/Firefox/Profiles'):
             yield profile/'cache2'
 
-def scan_selected(categories):
+def scan_selected(categories,progress=None,cancel=None):
     results=[]; skipped=0; seen=set()
     for category in categories:
+        if cancel and cancel.is_set(): break
+        if progress: progress(category,0,0)
         for root in category_roots(category):
+            if cancel and cancel.is_set(): break
             if root in seen: continue
             seen.add(root)
             try: check_dir(root)
             except FileNotFoundError: continue
             except OSError: skipped+=1; continue
-            items,missed=scan(root); skipped+=missed
+            items,missed=scan(root,cancel=cancel); skipped+=missed
             if category=='crash': items=[x for x in items if x[0].suffix.lower()=='.dmp']
             results.extend((category,root,*item) for item in items)
+            if progress: progress(category,len(results),sum(x[3] for x in results))
     results.sort(key=lambda x:x[3],reverse=True)
     return results,skipped
 
-def clean_selected(items):
+def clean_selected(items,progress=None,cancel=None):
     count=total=skipped=0; grouped={}
     for category,root,*item in items:
         grouped.setdefault((category,root),[]).append(tuple(item))
+    done=0; target=len(items)
     for (category,root),files in grouped.items():
+        if cancel and cancel.is_set(): skipped+=len(files); continue
         # Re-evaluate the exact approved root and never follow redirected folders.
         try:
             if root not in set(category_roots(category)): raise OSError('Nepovolená cesta')
             check_dir(root)
-        except OSError: skipped+=len(files); continue
-        a,b,c=clean(root,files); count+=a; total+=b; skipped+=c
+        except OSError:
+            skipped+=len(files); done+=len(files)
+            if progress: progress(category,done,target)
+            continue
+        def report(n):
+            if progress: progress(category,done+n,target)
+        a,b,c=clean(root,files,report,cancel); count+=a; total+=b; skipped+=c
+        done+=len(files)
     return count,total,skipped
 
-def scan(root):
+def scan(root,cancel=None):
     items=[]; skipped=0; cutoff=time.time()-MIN_AGE
     stack=[root]
     while stack:
+        if cancel and cancel.is_set(): break
         folder=stack.pop()
         try:
             if not stat.S_ISDIR(safe_stat(folder).st_mode): continue
             with os.scandir(folder) as entries:
                 for e in entries:
+                    if cancel and cancel.is_set(): break
                     p=Path(e.path)
                     try:
                         s=safe_stat(p)
@@ -120,9 +134,11 @@ def scan(root):
         except OSError: skipped+=1
     return items,skipped
 
-def clean(root,items):
+def clean(root,items,progress=None,cancel=None):
     count=total=skipped=0
-    for p,size,mtime,ino in items:
+    for index,(p,size,mtime,ino) in enumerate(items):
+        if cancel and cancel.is_set():
+            skipped+=len(items)-index; break
         try:
             if root not in p.parents: raise OSError('Mimo povoleného priečinka')
             # Recheck path and file immediately before deletion.
@@ -133,6 +149,7 @@ def clean(root,items):
                 raise OSError('Súbor sa zmenil')
             p.unlink(); count+=1; total+=size
         except OSError: skipped+=1
+        if progress: progress(index+1)
     return count,total,skipped
 
 def drives():

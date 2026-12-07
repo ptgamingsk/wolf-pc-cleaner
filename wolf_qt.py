@@ -5,12 +5,14 @@ import queue
 import shutil
 import sys
 import threading
-from PySide6.QtCore import Qt, QSize, QTimer, QByteArray, QSettings
-from PySide6.QtGui import QPixmap, QIcon, QPainter, QColor
+import time
+import datetime
+from PySide6.QtCore import Qt, QSize, QTimer, QByteArray, QSettings, QUrl
+from PySide6.QtGui import QPixmap, QIcon, QPainter, QColor, QDesktopServices
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QFrame,QLabel,QPushButton,
     QVBoxLayout,QHBoxLayout,QGridLayout,QScrollArea,QCheckBox,QProgressBar,QTableWidget,
-    QTableWidgetItem,QHeaderView,QAbstractItemView,QMessageBox,QDialog,QPlainTextEdit)
+    QTableWidgetItem,QHeaderView,QAbstractItemView,QMessageBox,QDialog,QPlainTextEdit,QComboBox,QSystemTrayIcon)
 import wolf_update
 import wolf_defender
 from wolf_art import HEADER
@@ -133,6 +135,7 @@ class Dashboard(QMainWindow):
     def __init__(self,backend,check_updates=True,remember=True):
         super().__init__(); self.backend=backend; self.remember=remember; self.items=[]; self.busy=False
         self.update_pending=False; self.update_manual=False; self.results=queue.Queue()
+        self.cancel=threading.Event(); self.progress_state=None; self.operation=None; self.page='overview'; self.cpu_previous=None
         self.setWindowTitle('PTGamingSK | WOLF PC Cleaner '+wolf_update.VERSION)
         self.setWindowIcon(QIcon(pix('wolf',64))); self.resize(1280,790); self.setMinimumSize(820,580)
         self.setStyleSheet(STYLE); self.settings_store=QSettings('PTGamingSK','WOLF PC Cleaner')
@@ -146,12 +149,12 @@ class Dashboard(QMainWindow):
         badge=label('WOLF EDITION'); badge.setStyleSheet('color:#a6ff69;font-weight:700;border:1px solid #75b94b;border-radius:10px;padding:5px;')
         badge.setAlignment(Qt.AlignmentFlag.AlignCenter); nav.addWidget(badge); nav.addSpacing(15)
         self.nav={}
-        for key,text,icon,fn in [('overview','Prehľad','home',lambda:self.scroll.verticalScrollBar().setValue(0)),
-              ('clean','Čistenie','clean',lambda:self.scroll.ensureWidgetVisible(self.options)),
-              ('storage','Úložisko','disk',lambda:self.scroll.ensureWidgetVisible(self.storage)),
+        for key,text,icon,fn in [('overview','Prehľad','home',lambda:self.set_page('overview')),
+              ('clean','Čistenie','clean',lambda:self.set_page('clean')),
+              ('storage','Úložisko','disk',lambda:self.set_page('storage')),
               ('protect','Ochrana počítača','shield',self.show_protection),
               ('internet','Optimalizácia internetu','wifi',self.show_network),
-              ('settings','Nastavenia','settings',self.show_settings)]:
+              ('settings','Nastavenia','settings',lambda:self.set_page('settings'))]:
             b=button(text,lambda checked=False,k=key,f=fn:self.navigate(k,f),icon)
             b.setObjectName('nav'); b.setCheckable(True); b.setIconSize(QSize(22,22)); self.nav[key]=b; nav.addWidget(b)
         self.nav['overview'].setChecked(True); nav.addStretch(1); nav.addWidget(label('PTGamingSK  •  v'+wolf_update.VERSION,'muted'))
@@ -165,7 +168,7 @@ class Dashboard(QMainWindow):
         desc=label('Bezpečné čistenie, optimalizácia a ochrana počítača.','muted'); desc.setWordWrap(True); headline.addWidget(desc); hl.addLayout(headline,1)
         self.art=QLabel(); image=QPixmap(); image.loadFromData(HEADER)
         self.art.setPixmap(image.scaled(245,124,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation)); hl.addWidget(self.art)
-        self.body.addWidget(hero)
+        self.hero=hero; self.body.addWidget(hero)
         cards=QGridLayout(); cards.setSpacing(9)
         self.card_grid=cards; self.card_frames=[]
         for i,(icon,title,value,detail) in enumerate([('shield','Stav ochrany','Neoverený','Overiť v Ochrane počítača'),('database','Možné uvoľnenie','—','Výsledok poslednej analýzy'),('monitor','Verzia programu','v'+wolf_update.VERSION,'WOLF EDITION')]):
@@ -175,6 +178,12 @@ class Dashboard(QMainWindow):
             if i==1: self.reclaim=val
             self.card_frames.append(card); cards.addWidget(card,0,i); cards.setColumnStretch(i,1)
         self.body.addLayout(cards)
+        self.page_title=label('Prehľad','heading'); self.body.addWidget(self.page_title)
+        self.system_panel=panel(); sl=QVBoxLayout(self.system_panel); sl.addWidget(label('Využitie systémových prostriedkov','heading'))
+        self.cpu_text=label('CPU: —'); self.cpu_bar=QProgressBar(); self.cpu_bar.setRange(0,100); sl.addWidget(self.cpu_text); sl.addWidget(self.cpu_bar)
+        self.ram_text=label('RAM: —'); self.ram_bar=QProgressBar(); self.ram_bar.setRange(0,100); sl.addWidget(self.ram_text); sl.addWidget(self.ram_bar)
+        self.overview_history=label('Posledné čistenie: zatiaľ nevykonané','muted'); sl.addWidget(self.overview_history)
+        sl.addWidget(button('Otvoriť čistenie',lambda:self.set_page('clean'),'clean',True)); self.body.addWidget(self.system_panel)
         self.sections=QGridLayout(); self.sections.setSpacing(9); self.body.addLayout(self.sections)
         self.storage=panel(); st=QVBoxLayout(self.storage); st.setContentsMargins(14,12,14,12); st.setSpacing(5)
         stitle=QHBoxLayout(); stitle.addWidget(icon_label('disk')); stitle.addWidget(label('Úložisko','heading')); stitle.addStretch(); st.addLayout(stitle)
@@ -184,9 +193,12 @@ class Dashboard(QMainWindow):
         ot=QHBoxLayout(); ot.addWidget(icon_label('clean')); ot.addWidget(label('Kategórie čistenia','heading')); ot.addStretch(); op.addLayout(ot)
         checks=QGridLayout(); checks.setSpacing(5); self.check_grid=checks; self.choices={}
         for i,(key,name) in enumerate(backend.CATEGORIES.items()):
-            cb=QCheckBox(name); cb.setChecked(key=='temp'); cb.toggled.connect(self.invalidate); self.choices[key]=cb; checks.addWidget(cb,i//2,i%2)
-        op.addLayout(checks); op.addStretch()
+            cb=QCheckBox(name); cb.setChecked(self.pref('category/'+key,key=='temp') if self.pref('remember_categories',True) else key=='temp'); cb.toggled.connect(self.invalidate); self.choices[key]=cb; checks.addWidget(cb,i//2,i%2)
+        op.addLayout(checks)
+        self.allbtn=button('Vybrať všetko',lambda:self.select_categories(True)); self.resetbtn=button('Obnoviť výber',lambda:self.select_categories(False)); op.addWidget(self.allbtn); op.addWidget(self.resetbtn); op.addStretch()
         hint=label('Cache sa môže obnoviť. Pred čistením zatvor prehliadače a hry.','muted'); hint.setWordWrap(True); op.addWidget(hint)
+        self.scan_summary=panel(); ss=QVBoxLayout(self.scan_summary); ss.addWidget(label('Výsledok analýzy','heading')); self.scan_amount=label('—','value'); ss.addWidget(label('Možné uvoľnenie','muted')); ss.addWidget(self.scan_amount); self.scan_count=label('Nájdené súbory: —'); ss.addWidget(self.scan_count); self.scan_date=label('Posledná analýza: —','muted'); ss.addWidget(self.scan_date); self.clean_date=label('Posledné čistenie: —','muted'); ss.addWidget(self.clean_date); ss.addStretch()
+        self.sections.addWidget(self.scan_summary,0,0)
         self.sections.addWidget(self.storage,0,0); self.sections.addWidget(self.options,0,1); self.sections.setColumnStretch(0,1); self.sections.setColumnStretch(1,1)
         self.actions=QGridLayout(); self.actions.setSpacing(8); self.body.addLayout(self.actions)
         self.scanbtn=button('Analyzovať',self.start_scan,'search',True); self.cleanbtn=button('Vyčistiť',self.start_clean,'clean')
@@ -194,6 +206,7 @@ class Dashboard(QMainWindow):
         self.action_buttons=[self.scanbtn,self.cleanbtn,self.netbtn,self.updatebtn]
         for i,b in enumerate(self.action_buttons): self.actions.addWidget(b,0,i); self.actions.setColumnStretch(i,1)
         self.cleanbtn.setEnabled(False)
+        self.progress_panel=panel(); pr=QVBoxLayout(self.progress_panel); self.progress_text=label('Pripravené'); pr.addWidget(self.progress_text); self.progress_bar=QProgressBar(); self.progress_bar.setRange(0,100); self.progress_bar.setValue(0); pr.addWidget(self.progress_bar); self.cancelbtn=button('Zastaviť operáciu',self.cancel_operation); self.cancelbtn.setEnabled(False); pr.addWidget(self.cancelbtn); self.body.addWidget(self.progress_panel)
         self.status=label('✓  Pripravené. Analýza nič nevymaže.','status'); self.status.setWordWrap(True); self.body.addWidget(self.status)
         self.update_status=label('Aktualizácie • GitHub','muted'); self.update_status.setWordWrap(True); self.body.addWidget(self.update_status)
         preview=panel(); pl=QVBoxLayout(preview); pl.setContentsMargins(12,9,12,9); pl.setSpacing(5)
@@ -206,13 +219,18 @@ class Dashboard(QMainWindow):
         self.table.horizontalHeader().setSectionResizeMode(2,QHeaderView.ResizeMode.ResizeToContents)
         self.table.setMinimumHeight(98); self.table.setMaximumHeight(175); pl.addWidget(self.table)
         self.last_clean=label('Zatiaľ nečistené • bez hesiel, histórie a registra','muted'); self.last_clean.setWordWrap(True); pl.addWidget(self.last_clean)
-        self.body.addWidget(preview); self.body.addStretch()
-        self.compact=None; self.refresh_disks()
+        self.preview=preview; self.body.addWidget(preview)
+        self.settings_panel=self.make_settings(); self.body.addWidget(self.settings_panel); self.body.addStretch()
+        self.compact=None; self.refresh_disks(); self.restore_history(); self.set_page('overview'); self.apply_theme(); self.refresh_system()
+        self.system_timer=QTimer(self); self.system_timer.timeout.connect(self.refresh_system); self.system_timer.start(2000)
+        self.tray=None
+        if remember and QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray=QSystemTrayIcon(self.windowIcon(),self); self.tray.setToolTip('WOLF PC Cleaner'); self.tray.show()
         self.timer=QTimer(self); self.timer.timeout.connect(self.poll); self.timer.start(100)
-        if remember:
+        if remember and self.pref('geometry_enabled',True):
             geom=self.settings_store.value('geometry')
             if geom: self.restoreGeometry(geom)
-        if check_updates: QTimer.singleShot(900,lambda:self.start_update(False))
+        if check_updates and self.pref('auto_check',True): QTimer.singleShot(900,lambda:self.start_update(False))
         QTimer.singleShot(0,self.reflow)
     def showEvent(self,event):
         super().showEvent(event); dark_title(self)
@@ -223,9 +241,10 @@ class Dashboard(QMainWindow):
         compact=self.width()<1200
         mode=(compact,self.width()<950)
         if mode==self.compact: return
-        self.compact=mode; self.art.setVisible(not compact)
-        self.sections.removeWidget(self.options)
-        self.sections.addWidget(self.options,1 if compact else 0,0 if compact else 1)
+        self.compact=mode; self.art.setVisible(not compact and self.page=='overview')
+        self.sections.removeWidget(self.options); self.sections.removeWidget(self.scan_summary)
+        self.sections.addWidget(self.options,0,0); self.sections.addWidget(self.scan_summary,1 if compact else 0,0 if compact else 1)
+        self.sections.removeWidget(self.storage); self.sections.addWidget(self.storage,0,0,1,2)
         self.sections.setColumnStretch(1,0 if compact else 1)
         for i,cb in enumerate(self.choices.values()):
             self.check_grid.removeWidget(cb); self.check_grid.addWidget(cb,i if compact and self.width()<950 else i//2,0 if compact and self.width()<950 else i%2)
@@ -236,8 +255,9 @@ class Dashboard(QMainWindow):
             self.card_grid.removeWidget(card); self.card_grid.addWidget(card,i if compact else 0,0 if compact else i)
             self.card_grid.setColumnStretch(i,1 if not compact or i==0 else 0)
     def navigate(self,key,fn):
-        for k,b in self.nav.items(): b.setChecked(k==key)
-        fn()
+        if key in ('protect','internet'):
+            fn(); return
+        self.set_page(key)
     def refresh_disks(self):
         while self.diskrows.count():
             item=self.diskrows.takeAt(0)
@@ -253,14 +273,17 @@ class Dashboard(QMainWindow):
             bar=QProgressBar(); bar.setRange(0,100); bar.setValue(pct); bar.setTextVisible(False); box.addWidget(bar); self.diskrows.addWidget(row)
         self.storage_summary.setText('Celkovo '+self.backend.fmt(total_sum)+'  |  Voľné '+self.backend.fmt(free_sum) if total_sum else 'Žiadne dostupné lokálne disky')
     def invalidate(self,*_):
-        self.items=[]; self.table.setRowCount(0); self.reclaim.setText('—')
+        self.items=[]; self.table.setRowCount(0); self.reclaim.setText('—'); self.scan_amount.setText('—'); self.scan_count.setText('Nájdené súbory: —')
+        if self.remember and self.pref('remember_categories',True):
+            for k,cb in self.choices.items(): self.settings_store.setValue('category/'+k,cb.isChecked())
         self.cleanbtn.setEnabled(False); self.status.setText('Výber zmenený. Spusti novú analýzu.')
     def controls(self):
         for b in (self.scanbtn,self.netbtn,self.updatebtn,self.nav['protect'],self.nav['internet']): b.setEnabled(not self.busy)
         self.cleanbtn.setEnabled(not self.busy and bool(self.items))
         for cb in self.choices.values(): cb.setEnabled(not self.busy)
+        self.allbtn.setEnabled(not self.busy); self.resetbtn.setEnabled(not self.busy); self.settings_panel.setEnabled(not self.busy); self.cancelbtn.setEnabled(self.busy and self.operation in ('scan','clean') and not self.cancel.is_set())
     def launch(self,kind,fn):
-        self.busy=True; self.controls()
+        self.busy=True; self.operation=kind; self.controls()
         def work():
             try: self.results.put((kind,fn(),None))
             except Exception as e: self.results.put((kind,None,str(e)))
@@ -270,13 +293,14 @@ class Dashboard(QMainWindow):
         categories=[k for k,v in self.choices.items() if v.isChecked()]
         if not categories: self.status.setText('Vyber aspoň jednu kategóriu.'); return
         self.invalidate(); self.reclaim.setText('…'); self.status.setText('Analyzujem vybrané kategórie…')
-        self.launch('scan',lambda:self.backend.scan_selected(categories))
+        self.cancel.clear(); self.progress_state=None; self.progress_bar.setRange(0,0); self.progress_text.setText('Analyzujem…')
+        self.launch('scan',lambda:self.backend.scan_selected(categories,self.report_progress,self.cancel))
     def confirm(self,title,text):
         return QMessageBox.question(self,title,text,QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)==QMessageBox.StandardButton.Yes
     def start_clean(self):
         if self.busy or not self.items: return
         if not self.confirm('Potvrdenie čistenia',f'Natrvalo odstrániť {len(self.items)} nájdených súborov ({self.backend.fmt(sum(x[3] for x in self.items))})?\n\nPred čistením ulož prácu a zatvor ostatné aplikácie. Súbory nepôjdu do Koša.'): return
-        self.status.setText('Čistím potvrdené súbory…'); items=list(self.items); self.launch('clean',lambda:self.backend.clean_selected(items))
+        self.status.setText('Čistím potvrdené súbory…'); items=list(self.items); self.cancel.clear(); self.progress_state=None; self.progress_bar.setRange(0,len(items)); self.progress_bar.setValue(0); self.progress_text.setText('Čistím…'); self.launch('clean',lambda:self.backend.clean_selected(items,self.report_progress,self.cancel))
     def start_update(self,manual):
         if self.busy or self.update_pending or QApplication.activeModalWidget(): return
         if getattr(sys,'frozen',False) and os.path.isdir(os.path.join(os.path.dirname(sys.executable),'_internal')):
@@ -284,26 +308,32 @@ class Dashboard(QMainWindow):
             return
         self.update_manual=manual; self.update_status.setText('Kontrolujem aktualizácie…'); self.launch('update_check',wolf_update.check)
     def poll(self):
+        self.paint_progress()
         try: kind,data,error=self.results.get_nowait()
         except queue.Empty: return
         self.busy=False
+        if kind in ('scan','clean'):
+            self.progress_state=None; self.progress_bar.setRange(0,100); self.progress_bar.setValue(0 if error or self.cancel.is_set() else 100); self.progress_text.setText('Chyba' if error else 'Zastavené' if self.cancel.is_set() else 'Dokončené'); self.operation=None
         if error:
             if kind.startswith('update_'):
                 self.update_pending=False; self.update_status.setText('Aktualizácie: '+error)
                 if self.update_manual or kind=='update_download': QMessageBox.warning(self,'Aktualizácia',error)
             else:
                 self.invalidate(); self.status.setText('Operácia zlyhala: '+error); QMessageBox.warning(self,'Chyba',error)
+        elif kind=='scan' and self.cancel.is_set():
+            self.invalidate(); self.status.setText('Analýza zastavená. Spusti novú analýzu.'); self.notify('Analýza zastavená')
         elif kind=='scan':
             self.items,skipped=data; self.table.setRowCount(min(1000,len(self.items)))
             for i,(category,root,p,size,*_) in enumerate(self.items[:1000]):
                 for j,value in enumerate((self.backend.CATEGORIES[category],str(p.relative_to(root)),self.backend.fmt(size))):
                     self.table.setItem(i,j,QTableWidgetItem(value))
-            amount=self.backend.fmt(sum(x[3] for x in self.items)); self.reclaim.setText(amount)
+            amount=self.backend.fmt(sum(x[3] for x in self.items)); self.reclaim.setText(amount); self.scan_amount.setText(amount); self.scan_count.setText('Nájdené súbory: '+str(len(self.items))); self.record('last_scan',self.scan_date,'Posledná analýza: '); self.notify('Analýza dokončená: '+amount)
             self.status.setText(f'Nájdené: {len(self.items)} súborov • {amount} • preskočené: {skipped}'+(' • náhľad prvých 1 000' if len(self.items)>1000 else ''))
         elif kind=='clean':
             count,total,skipped=data; self.invalidate(); self.refresh_disks()
             msg=f'Odstránené: {count} súborov • {self.backend.fmt(total)} • neodstránené: {skipped}'
-            self.last_clean.setText(msg); self.status.setText(msg)
+            if self.cancel.is_set(): msg='Čistenie zastavené • '+msg
+            self.last_clean.setText(msg); self.status.setText(msg); self.record('last_clean',self.clean_date,'Posledné čistenie: '); self.overview_history.setText(self.clean_date.text()+' • '+self.backend.fmt(total)); self.notify(msg)
         elif kind=='update_check':
             if data is None:
                 self.update_status.setText('Máš najnovšiu verziu.')
@@ -311,10 +341,12 @@ class Dashboard(QMainWindow):
             else:
                 self.update_status.setText('Dostupná verzia '+data['version'])
                 if not getattr(sys,'frozen',False): QMessageBox.information(self,'Aktualizácia','Automatická inštalácia funguje iba v hotovom EXE.')
-                elif self.confirm('Nová verzia',f"Dostupná verzia {data['version']} ({self.backend.fmt(data['size'])}). Stiahnuť, nainštalovať a reštartovať aplikáciu?"):
+                elif (not self.update_manual and self.pref('auto_download',False)) or self.confirm('Nová verzia',f"Dostupná verzia {data['version']} ({self.backend.fmt(data['size'])}). Stiahnuť, nainštalovať a reštartovať aplikáciu?"):
                     self.update_pending=True; self.update_status.setText('Sťahujem a overujem aktualizáciu…')
                     self.launch('update_download',lambda:wolf_update.download(data))
         elif kind=='update_download':
+            if not self.update_manual and self.pref('auto_download',False) and not self.confirm('Aktualizácia pripravená','Aktualizácia bola stiahnutá a overená. Nainštalovať a reštartovať teraz?'):
+                data[0].unlink(missing_ok=True); self.update_pending=False; self.update_status.setText('Inštalácia odložená.'); self.controls(); return
             try: wolf_update.install(data)
             except Exception as e:
                 self.update_pending=False; self.update_status.setText('Inštalácia zlyhala.'); QMessageBox.warning(self,'Aktualizácia',str(e))
@@ -348,15 +380,133 @@ class Dashboard(QMainWindow):
         d.add('Obnoviť stav ochrany',lambda:d.task(status)); d.add('Otvoriť Zabezpečenie Windows',security)
         d.task(status); d.exec()
         self.protection_value.setText('Pozri ochranu')
-    def show_settings(self):
-        d=QDialog(self); d.setWindowTitle('Nastavenia • WOLF EDITION'); d.resize(460,220)
-        l=QVBoxLayout(d); l.addWidget(label('Nastavenia','heading'))
-        t=label('WOLF PC Cleaner v'+wolf_update.VERSION+'\nAutor: PTGamingSK\nMotív: WOLF EDITION – čierna a neónová zelená\nVeľkosť okna sa ukladá pri ukončení.\nAktualizácie: GitHub.'); t.setWordWrap(True); l.addWidget(t); l.addStretch()
-        l.addWidget(button('Zatvoriť',d.accept,primary=True)); dark_title(d); d.exec()
+    def pref(self,key,default):
+        return self.settings_store.value(key,default,type=type(default)) if self.remember else default
+    def save_pref(self,key,value):
+        if self.remember: self.settings_store.setValue(key,value)
+    def set_page(self,key):
+        self.page=key
+        for k,btn in self.nav.items(): btn.setChecked(k==key)
+        self.page_title.setText({'overview':'Prehľad','clean':'Čistenie počítača','storage':'Úložisko','settings':'Nastavenia'}[key])
+        self.hero.setVisible(key=='overview')
+        self.system_panel.setVisible(key=='overview')
+        for card in self.card_frames: card.setVisible(key=='overview')
+        self.storage.setVisible(key=='storage')
+        self.options.setVisible(key=='clean'); self.scan_summary.setVisible(key=='clean')
+        self.preview.setVisible(key=='clean'); self.progress_panel.setVisible(key=='clean')
+        self.scanbtn.setVisible(key=='clean'); self.cleanbtn.setVisible(key=='clean')
+        self.netbtn.setVisible(key=='overview'); self.updatebtn.setVisible(key=='overview' or key=='settings')
+        self.settings_panel.setVisible(key=='settings')
+        self.status.setVisible(key in ('overview','clean')); self.update_status.setVisible(key in ('overview','settings'))
+        self.scroll.verticalScrollBar().setValue(0)
+        self.compact=None; self.reflow()
+        if key=='storage': self.refresh_disks()
+    def select_categories(self,all_selected):
+        if self.busy: return
+        for key,cb in self.choices.items(): cb.setChecked(all_selected or key=='temp')
+    def cancel_operation(self):
+        if self.operation in ('scan','clean'):
+            self.cancel.set(); self.cancelbtn.setEnabled(False); self.progress_text.setText('Zastavujem po aktuálnom súbore…')
+    def report_progress(self,category,n,total):
+        self.progress_state=(category,n,total)
+    def paint_progress(self):
+        if not self.busy or self.cancel.is_set() or self.progress_state is None: return
+        category,n,total=self.progress_state
+        name=self.backend.CATEGORIES.get(category,category)
+        if self.operation=='scan':
+            self.progress_text.setText('Analyzujem: '+name+' • nájdené '+str(n)+' • '+self.backend.fmt(total))
+        elif self.operation=='clean':
+            self.progress_bar.setRange(0,max(total,1)); self.progress_bar.setValue(n)
+            self.progress_text.setText(f'Čistenie: {name} • {n}/{total} • {100*n//max(total,1)} %')
+    def record(self,key,widget,prefix):
+        stamp=datetime.datetime.now().strftime('%d.%m.%Y %H:%M')
+        self.save_pref(key,stamp); widget.setText(prefix+stamp)
+    def restore_history(self):
+        self.scan_date.setText('Posledná analýza: '+self.pref('last_scan','—'))
+        self.clean_date.setText('Posledné čistenie: '+self.pref('last_clean','—'))
+        self.overview_history.setText(self.clean_date.text())
+    def notify(self,msg):
+        if self.tray and self.pref('notifications',True):
+            self.tray.showMessage('WOLF PC Cleaner',msg,QSystemTrayIcon.MessageIcon.Information,5000)
+    def refresh_system(self):
+        if self.page!='overview' or sys.platform!='win32': return
+        from ctypes import wintypes
+        class Memory(ctypes.Structure):
+            _fields_=[('length',wintypes.DWORD),('load',wintypes.DWORD)]+[(k,ctypes.c_ulonglong) for k in ('total','available','page_total','page_available','virtual_total','virtual_available','extended')]
+        m=Memory(); m.length=ctypes.sizeof(m)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
+            self.ram_bar.setValue(m.load); self.ram_text.setText(f'RAM: {self.backend.fmt(m.total-m.available)} / {self.backend.fmt(m.total)}')
+        idle,kernel,user=(wintypes.FILETIME() for _ in range(3))
+        if ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle),ctypes.byref(kernel),ctypes.byref(user)):
+            val=lambda f:(f.dwHighDateTime<<32)|f.dwLowDateTime
+            now=(val(idle),val(kernel)+val(user))
+            if self.cpu_previous:
+                di=now[0]-self.cpu_previous[0]; dt=now[1]-self.cpu_previous[1]
+                if dt>0:
+                    pct=max(0,min(100,round(100*(dt-di)/dt))); self.cpu_bar.setValue(pct); self.cpu_text.setText(f'CPU: {pct} %')
+            self.cpu_previous=now
+    def apply_theme(self):
+        theme=self.pref('theme','wolf')
+        if theme=='dark':
+            style=STYLE.replace('#53fc18','#8da6b6').replace('#91ff42','#c9e2f2').replace('#a3ff32','#b5cddc').replace('#aaff66','#bfd4e0').replace('#18341b','#1a2630').replace('#315926','#30424d')
+        elif theme=='light':
+            style=STYLE.replace('#eef3f1','#17251b').replace('#0b1011','#eef3ee').replace('#101719','#dbe7db').replace('#0d1414','#e7eee6').replace('#18341b','#b8d5b3').replace('#111b1b','#dce9da').replace('#101817','#e3eee0').replace('#142919','#bad5b7').replace('#1b2425','#f8fbf7').replace('#111819','#e8f0e5').replace('#aab8b3','#465b48').replace('#91ff42','#22621c').replace('#1b2826','#dce8da').replace('#141c1a','#edf3ea').replace('#303a3a','#c8d6c6').replace('#182020','#edf4eb').replace('#202b29','#c9ddc7')
+        else: style=STYLE
+        self.setStyleSheet(style)
+    def startup_enabled(self):
+        if sys.platform!='win32' or not getattr(sys,'frozen',False): return False
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,r'Software\Microsoft\Windows\CurrentVersion\Run') as key:
+                return winreg.QueryValueEx(key,'WOLF PC Cleaner')[0]=='"'+sys.executable+'"'
+        except OSError: return False
+    def change_startup(self,checked):
+        import winreg
+        try:
+            with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER,r'Software\Microsoft\Windows\CurrentVersion\Run',0,winreg.KEY_SET_VALUE) as key:
+                if checked: winreg.SetValueEx(key,'WOLF PC Cleaner',0,winreg.REG_SZ,'"'+sys.executable+'"')
+                else:
+                    try: winreg.DeleteValue(key,'WOLF PC Cleaner')
+                    except FileNotFoundError: pass
+        except OSError as e:
+            QMessageBox.warning(self,'Spustenie s Windows',str(e)); self.startup_cb.blockSignals(True); self.startup_cb.setChecked(self.startup_enabled()); self.startup_cb.blockSignals(False)
+    def make_settings(self):
+        container=QWidget(); layout=QVBoxLayout(container); layout.setContentsMargins(0,0,0,0); self.pref_widgets={}
+        def group(title):
+            p=panel(); l=QVBoxLayout(p); l.addWidget(label(title,'heading')); layout.addWidget(p); return l
+        def setting(l,key,name,default,description):
+            cb=QCheckBox(name); cb.setChecked(self.pref(key,default)); cb.toggled.connect(lambda v:self.save_pref(key,v)); l.addWidget(cb); t=label(description,'muted'); t.setWordWrap(True); l.addWidget(t); self.pref_widgets[key]=(cb,default)
+        general=group('Všeobecné nastavenia')
+        general.addWidget(label('Jazyk: slovenčina • ďalšie preklady v príprave','muted'))
+        general.addWidget(label('Vzhľad')); self.theme_combo=QComboBox()
+        for text,key in [('WOLF EDITION','wolf'),('Tmavý','dark'),('Svetlý','light')]: self.theme_combo.addItem(text,key)
+        self.theme_combo.setCurrentIndex(max(0,self.theme_combo.findData(self.pref('theme','wolf'))))
+        self.theme_combo.currentIndexChanged.connect(lambda _: (self.save_pref('theme',self.theme_combo.currentData()),self.apply_theme())); general.addWidget(self.theme_combo)
+        self.startup_cb=QCheckBox('Spustiť spolu s Windows'); self.startup_cb.setChecked(self.startup_enabled()); self.startup_cb.setEnabled(self.remember and sys.platform=='win32' and getattr(sys,'frozen',False)); self.startup_cb.toggled.connect(self.change_startup); general.addWidget(self.startup_cb)
+        setting(general,'geometry_enabled','Zapamätať veľkosť okna',True,'Obnoví poslednú polohu a veľkosť okna.')
+        setting(general,'notifications','Oznámenia Windows',True,'Upozornenia po dokončení analýzy a čistenia, ak ich Windows povoľuje.')
+        updates=group('WOLF Update')
+        setting(updates,'auto_check','Automatická kontrola aktualizácií',True,'Kontrola pri spustení programu.')
+        setting(updates,'auto_download','Automatické sťahovanie aktualizácií',False,'Stiahne a overí novú verziu, inštaláciu musíš potvrdiť.')
+        updates.addWidget(label('Verzia: '+wolf_update.VERSION,'value'))
+        cleaning=group('Nastavenia čistenia')
+        cleaning.addWidget(label('Potvrdenie pred čistením: vždy zapnuté','muted'))
+        setting(cleaning,'remember_categories','Zapamätať kategórie čistenia',True,'Uloží vybrané kategórie pri zmene výberu.')
+        about=group('O programe'); about.addWidget(label('WOLF PC CLEANER • WOLF EDITION','value')); about.addWidget(label('Vyvinul: Pavol Tichy – PTGamingSK')); about.addWidget(label('© 2026 PTGamingSK')); about.addWidget(button('Oficiálna webová stránka',lambda:QDesktopServices.openUrl(QUrl('https://ptgamingsk.github.io/'))))
+        layout.addWidget(button('Obnoviť predvolené nastavenia',self.reset_settings))
+        return container
+    def reset_settings(self):
+        for cb,default in self.pref_widgets.values(): cb.setChecked(default)
+        self.theme_combo.setCurrentIndex(0)
+        if self.startup_cb.isEnabled(): self.startup_cb.setChecked(False)
+        self.select_categories(False)
     def closeEvent(self,event):
         if self.busy:
             event.ignore(); return
-        if self.remember: self.settings_store.setValue('geometry',self.saveGeometry())
+        if self.remember:
+            if self.pref('geometry_enabled',True): self.settings_store.setValue('geometry',self.saveGeometry())
+            else: self.settings_store.remove('geometry')
+        if self.tray: self.tray.hide()
         super().closeEvent(event)
 
 def run(backend):

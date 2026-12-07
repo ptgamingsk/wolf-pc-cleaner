@@ -47,3 +47,14 @@ Filename: "{app}\WOLF-PC-Cleaner.exe"; Description: "{cm:LaunchProgram,WOLF PC C
 [UninstallDelete]
 Type: files; Name: "{app}\WOLF-PC-Cleaner.exe.previous"
 Type: files; Name: "{app}\WOLF-PC-Cleaner.exe.update-error.txt"
+
+[Code]
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Existing: String;
+begin
+  if CurUninstallStep = usUninstall then
+    if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'WOLF PC Cleaner', Existing) then
+      if CompareText(Existing, '"' + ExpandConstant('{app}\WOLF-PC-Cleaner.exe') + '"') = 0 then
+        RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'WOLF PC Cleaner');
+end;
