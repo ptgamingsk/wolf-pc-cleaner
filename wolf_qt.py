@@ -208,13 +208,13 @@ class Dashboard(QMainWindow):
         self.sections.addWidget(self.storage,0,0); self.sections.addWidget(self.options,0,1); self.sections.setColumnStretch(0,1); self.sections.setColumnStretch(1,1)
         self.actions=QGridLayout(); self.actions.setSpacing(8); self.body.addLayout(self.actions)
         self.scanbtn=button('Analyzovať',self.start_scan,'search',True); self.cleanbtn=button('Vyčistiť',self.start_clean,'clean')
-        self.netbtn=button('Optimalizácia internetu',self.show_network,'wifi'); self.updatebtn=button('Skontrolovať aktualizácie',lambda:self.start_update(True),'update')
+        self.netbtn=button('Optimalizácia internetu',self.show_network,'wifi'); self.updatebtn=button('Otvoriť Microsoft Store',lambda:self.start_update(True),'update')
         self.action_buttons=[self.scanbtn,self.cleanbtn,self.netbtn,self.updatebtn]
         for i,b in enumerate(self.action_buttons): self.actions.addWidget(b,0,i); self.actions.setColumnStretch(i,1)
         self.cleanbtn.setEnabled(False)
         self.progress_panel=panel(); pr=QVBoxLayout(self.progress_panel); self.progress_text=label('Pripravené'); pr.addWidget(self.progress_text); self.progress_bar=QProgressBar(); self.progress_bar.setRange(0,100); self.progress_bar.setValue(0); pr.addWidget(self.progress_bar); self.cancelbtn=button('Zastaviť operáciu',self.cancel_operation); self.cancelbtn.setEnabled(False); pr.addWidget(self.cancelbtn); self.body.addWidget(self.progress_panel)
         self.status=label('✓  Pripravené. Analýza nič nevymaže.','status'); self.status.setWordWrap(True); self.body.addWidget(self.status)
-        self.update_status=label('Aktualizácie • GitHub','muted'); self.update_status.setWordWrap(True); self.body.addWidget(self.update_status)
+        self.update_status=label('Aktualizácie • Microsoft Store','muted'); self.update_status.setWordWrap(True); self.body.addWidget(self.update_status)
         preview=panel(); pl=QVBoxLayout(preview); pl.setContentsMargins(12,9,12,9); pl.setSpacing(5)
         pl.addWidget(label('Náhľad  /  súbory staršie ako 24 hodín','heading'))
         self.table=QTableWidget(0,3); self.table.setHorizontalHeaderLabels(['Kategória','Súbor','Veľkosť'])
@@ -236,7 +236,6 @@ class Dashboard(QMainWindow):
         if remember and self.pref('geometry_enabled',True):
             geom=self.settings_store.value('geometry')
             if geom: self.restoreGeometry(geom)
-        if check_updates and self.pref('auto_check',True): QTimer.singleShot(900,lambda:self.start_update(False))
         QTimer.singleShot(0,self.reflow)
     def showEvent(self,event):
         super().showEvent(event); dark_title(self)
@@ -311,11 +310,9 @@ class Dashboard(QMainWindow):
         if not self.confirm('Potvrdenie čistenia',f'Natrvalo odstrániť {len(self.items)} nájdených súborov ({self.backend.fmt(sum(x[3] for x in self.items))})?\n\nPred čistením ulož prácu a zatvor ostatné aplikácie. Súbory nepôjdu do Koša.'): return
         self.status.setText('Čistím potvrdené súbory…'); items=list(self.items); self.cancel.clear(); self.progress_state=None; self.progress_bar.setRange(0,len(items)); self.progress_bar.setValue(0); self.progress_text.setText('Čistím…'); self.launch('clean',lambda:self.backend.clean_selected(items,self.report_progress,self.cancel))
     def start_update(self,manual):
-        if self.busy or self.update_pending or QApplication.activeModalWidget(): return
-        if getattr(sys,'frozen',False) and os.path.isdir(os.path.join(os.path.dirname(sys.executable),'_internal')):
-            self.update_status.setText('Testovacia priečinková verzia • aktualizácie sú vypnuté.')
-            return
-        self.update_manual=manual; self.update_status.setText('Kontrolujem aktualizácie…'); self.launch('update_check',wolf_update.check)
+        if manual:
+            if not QDesktopServices.openUrl(QUrl('ms-windows-store://pdp/?productid=9P03N3JWJVCZ')):
+                QMessageBox.information(self,'Aktualizácie','Otvor Microsoft Store a skontroluj aktualizácie v knižnici.')
     def poll(self):
         self.paint_progress()
         try: kind,data,error=self.results.get_nowait()
@@ -343,30 +340,11 @@ class Dashboard(QMainWindow):
             msg=f'Odstránené: {count} súborov • {self.backend.fmt(total)} • neodstránené: {skipped}'
             if self.cancel.is_set(): msg='Čistenie zastavené • '+msg
             self.last_clean.setText(msg); self.status.setText(msg); self.record('last_clean',self.clean_date,'Posledné čistenie: '); self.overview_history.setText(self.clean_date.text()+' • '+self.backend.fmt(total)); self.append_history(count,total,skipped,self.cancel.is_set()); self.notify(msg)
-        elif kind=='update_check':
-            if data is None:
-                self.update_status.setText('Máš najnovšiu verziu.')
-                if self.update_manual: QMessageBox.information(self,'Aktualizácia','Máš najnovšiu verziu.')
-            else:
-                self.update_status.setText('Dostupná verzia '+data['version'])
-                if not getattr(sys,'frozen',False): QMessageBox.information(self,'Aktualizácia','Automatická inštalácia funguje iba v hotovom EXE.')
-                elif (not self.update_manual and self.pref('auto_download',False)) or self.confirm('Nová verzia',f"Dostupná verzia {data['version']} ({self.backend.fmt(data['size'])}). Stiahnuť, nainštalovať a reštartovať aplikáciu?"):
-                    self.update_pending=True; self.update_status.setText('Sťahujem a overujem aktualizáciu…')
-                    self.launch('update_download',lambda:wolf_update.download(data))
-        elif kind=='update_download':
-            if not self.update_manual and self.pref('auto_download',False) and not self.confirm('Aktualizácia pripravená','Aktualizácia bola stiahnutá a overená. Nainštalovať a reštartovať teraz?'):
-                data[0].unlink(missing_ok=True); self.update_pending=False; self.update_status.setText('Inštalácia odložená.'); self.controls(); return
-            try: wolf_update.install(data)
-            except Exception as e:
-                self.update_pending=False; self.update_status.setText('Inštalácia zlyhala.'); QMessageBox.warning(self,'Aktualizácia',str(e))
-            else:
-                self.update_pending=False; self.close(); return
         self.controls()
     def show_network(self):
         if self.busy: return
-        d=TaskDialog(self,'WOLF Internet Optimizer','Diagnostika a bezpečná údržba pripojenia. Bez zmien nastavení siete.','Test odošle päť pingov na 1.1.1.1, overí TCP a DNS. DNS cache sa čistí iba po potvrdení.')
+        d=TaskDialog(self,'WOLF Internet Optimizer','Diagnostika a bezpečná údržba pripojenia. Bez zmien nastavení siete.','Test odošle päť pingov na 1.1.1.1, overí TCP a DNS. Nastavenia siete sa nemenia.')
         d.add('Otestovať pripojenie',lambda:d.task(self.backend.diagnose_network),True)
-        d.add('Vyčistiť DNS cache',lambda:d.task(self.backend.flush_dns) if self.confirm('Čistenie DNS','Vyčistiť DNS cache Windows? Windows môže vyžiadať potvrdenie UAC. Nastavenia DNS serverov sa nezmenia.') else None)
         d.exec()
     def show_protection(self):
         if self.busy: return
@@ -375,17 +353,9 @@ class Dashboard(QMainWindow):
             s=wolf_defender.status()
             def yes(v): return 'zapnutá' if v is True else 'vypnutá' if v is False else 'nezistená'
             return ('Antivírusová ochrana: '+yes(s.get('antivirus'))+'\nOchrana v reálnom čase: '+yes(s.get('realtime'))+'\nRežim: '+str(s.get('mode') or 'nezistený')+'\nVírusová databáza: '+str(s.get('signature') or 'nezistená')+'\n\nVýsledky kontrol over v Zabezpečení Windows. Stav ochrany nie je dôkazom, že počítač je bez vírusov.')
-        def guarded(action,description):
-            if self.confirm('Microsoft Defender',description+'\nWindows môže vyžiadať oprávnenie správcu. Defender použije svoje vlastné pravidlá pre zistené hrozby. Výsledok over v Zabezpečení Windows.'):
-                def launch():
-                    wolf_defender.run_action(action); return 'Príkaz bol spustený. Výsledky over v Zabezpečení Windows.'
-                d.task(launch)
         def security():
             try: wolf_defender.open_security()
             except Exception as e: QMessageBox.warning(d,'Zabezpečenie Windows',str(e))
-        d.add('Rýchla kontrola vírusov',lambda:guarded('quick','Spustiť rýchlu antivírusovú kontrolu?'),True)
-        d.add('Úplná kontrola',lambda:guarded('full','Spustiť úplnú kontrolu? Môže výrazne zaťažiť počítač.'))
-        d.add('Aktualizovať vírusovú databázu',lambda:guarded('update','Vyhľadať nové bezpečnostné definície?'))
         d.add('Obnoviť stav ochrany',lambda:d.task(status)); d.add('Otvoriť Zabezpečenie Windows',security)
         d.task(status); d.exec()
         self.protection_value.setText('Pozri ochranu')
@@ -527,23 +497,6 @@ class Dashboard(QMainWindow):
             style=STYLE.replace('#eef3f1','#17251b').replace('#0b1011','#eef3ee').replace('#101719','#dbe7db').replace('#0d1414','#e7eee6').replace('#18341b','#b8d5b3').replace('#111b1b','#dce9da').replace('#101817','#e3eee0').replace('#142919','#bad5b7').replace('#1b2425','#f8fbf7').replace('#111819','#e8f0e5').replace('#aab8b3','#465b48').replace('#91ff42','#22621c').replace('#1b2826','#dce8da').replace('#141c1a','#edf3ea').replace('#303a3a','#c8d6c6').replace('#182020','#edf4eb').replace('#202b29','#c9ddc7')
         else: style=STYLE
         self.setStyleSheet(style)
-    def startup_enabled(self):
-        if sys.platform!='win32' or not getattr(sys,'frozen',False): return False
-        import winreg
-        try:
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,r'Software\Microsoft\Windows\CurrentVersion\Run') as key:
-                return winreg.QueryValueEx(key,'WOLF PC Cleaner')[0]=='"'+sys.executable+'"'
-        except OSError: return False
-    def change_startup(self,checked):
-        import winreg
-        try:
-            with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER,r'Software\Microsoft\Windows\CurrentVersion\Run',0,winreg.KEY_SET_VALUE) as key:
-                if checked: winreg.SetValueEx(key,'WOLF PC Cleaner',0,winreg.REG_SZ,'"'+sys.executable+'"')
-                else:
-                    try: winreg.DeleteValue(key,'WOLF PC Cleaner')
-                    except FileNotFoundError: pass
-        except OSError as e:
-            QMessageBox.warning(self,'Spustenie s Windows',str(e)); self.startup_cb.blockSignals(True); self.startup_cb.setChecked(self.startup_enabled()); self.startup_cb.blockSignals(False)
     def make_settings(self):
         container=QWidget(); layout=QVBoxLayout(container); layout.setContentsMargins(0,0,0,0); self.pref_widgets={}
         def group(title):
@@ -557,12 +510,11 @@ class Dashboard(QMainWindow):
         for text,key in [('WOLF EDITION','wolf'),('Tmavý','dark'),('Svetlý','light')]: self.theme_combo.addItem(text,key)
         self.theme_combo.setCurrentIndex(max(0,self.theme_combo.findData(self.pref('theme','wolf'))))
         self.theme_combo.currentIndexChanged.connect(lambda _: (self.save_pref('theme',self.theme_combo.currentData()),self.apply_theme())); general.addWidget(self.theme_combo)
-        self.startup_cb=QCheckBox('Spustiť spolu s Windows'); self.startup_cb.setChecked(self.startup_enabled()); self.startup_cb.setEnabled(self.remember and sys.platform=='win32' and getattr(sys,'frozen',False)); self.startup_cb.toggled.connect(self.change_startup); general.addWidget(self.startup_cb)
+        general.addWidget(label('Spúšťanie aplikácií spravuj v nastaveniach Windows.','muted'))
         setting(general,'geometry_enabled','Zapamätať veľkosť okna',True,'Obnoví poslednú polohu a veľkosť okna.')
         setting(general,'notifications','Oznámenia Windows',True,'Upozornenia po dokončení analýzy a čistenia, ak ich Windows povoľuje.')
         updates=group('WOLF Update')
-        setting(updates,'auto_check','Automatická kontrola aktualizácií',True,'Kontrola pri spustení programu.')
-        setting(updates,'auto_download','Automatické sťahovanie aktualizácií',False,'Stiahne a overí novú verziu, inštaláciu musíš potvrdiť.')
+        updates.addWidget(label('Aktualizácie zabezpečuje Microsoft Store.','muted'))
         updates.addWidget(label('Verzia: '+wolf_update.VERSION,'value'))
         cleaning=group('Nastavenia čistenia'); cleaning.addWidget(button('História čistenia',self.show_history))
         cleaning.addWidget(label('Potvrdenie pred čistením: vždy zapnuté','muted'))
@@ -573,7 +525,6 @@ class Dashboard(QMainWindow):
     def reset_settings(self):
         for cb,default in self.pref_widgets.values(): cb.setChecked(default)
         self.theme_combo.setCurrentIndex(0)
-        if self.startup_cb.isEnabled(): self.startup_cb.setChecked(False)
         self.select_categories(False)
     def closeEvent(self,event):
         if self.busy:

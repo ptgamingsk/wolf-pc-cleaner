@@ -1,0 +1,2 @@
+# WOLF PC Cleaner Store 2.0.7
+Independent Store branch. Preserves published package identity, x64, version 2.0.7.0. Microsoft Store handles updates. No self-update, DNS flush, elevated Defender actions or direct startup registry edits. Diagnostics, Defender status and Windows Security remain. Before upload test packaged installation, actual cache paths and deletion under MSIX virtualization, standard user operation, UI, cancellation, and Windows App Certification Kit. The build is unsigned for Store submission, not direct installation. No Store upload is automated.

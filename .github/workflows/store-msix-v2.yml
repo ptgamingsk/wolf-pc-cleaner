@@ -1,0 +1,47 @@
+name: Microsoft Store MSIX v2
+on:
+  push:
+    branches: [microsoft-store-v2]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Install build tools
+        run: python -m pip install pyinstaller==6.22.3 PySide6-Essentials==6.8.3 Pillow==11.3.0
+      - name: Validate source and build
+        shell: pwsh
+        run: |
+          python -m py_compile WOLF_PC_Cleaner_1_2.pyw wolf_update.py wolf_defender.py wolf_qt.py wolf_art.py wolf_monitor.py store/make_assets.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python build_wolf_icon.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m PyInstaller --noconfirm --clean --onedir --windowed --noupx --exclude-module tkinter --runtime-hook wolf_boot_log.py --icon wolf.ico --name WOLF-PC-Cleaner WOLF_PC_Cleaner_1_2.pyw
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dir = 'dist/WOLF-PC-Cleaner'
+          $exe = (Resolve-Path "$dir/WOLF-PC-Cleaner.exe").Path
+          $marker = Join-Path $env:RUNNER_TEMP 'wolf-store-test.txt'
+          $p = Start-Process -FilePath $exe -ArgumentList @('--self-test', ('"' + $marker + '"')) -PassThru
+          if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; throw 'Dashboard self-test timed out' }
+          if ($p.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $marker)) { throw 'Dashboard self-test failed' }
+          if ((Get-Content -LiteralPath $marker -Raw) -ne 'WOLF 2.0.7 OK') { throw 'Version mismatch' }
+          Copy-Item store/AppxManifest.xml "$dir/AppxManifest.xml"
+          python store/make_assets.py "$dir/Assets"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sdk = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'x64\makeappx.exe') } | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+          if (-not $sdk) { throw 'Windows SDK MakeAppx.exe not found' }
+          & (Join-Path $sdk.FullName 'x64\makeappx.exe') pack /d $dir /p WOLF-PC-Cleaner-Store.msix /o
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-FileHash WOLF-PC-Cleaner-Store.msix -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WOLF-PC-Cleaner-Store-MSIX-2.0.7
+          path: WOLF-PC-Cleaner-Store.msix
+          if-no-files-found: error

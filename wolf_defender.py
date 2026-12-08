@@ -48,35 +48,6 @@ def status():
     if not isinstance(data,dict): raise ValueError('Neznámy stav Defendera.')
     return data
 
-ACTIONS={'quick':'Start-MpScan -ScanType QuickScan -ErrorAction Stop',
-         'full':'Start-MpScan -ScanType FullScan -ErrorAction Stop',
-         'update':'Update-MpSignature -ErrorAction Stop'}
-
-def run_action(action):
-    if action not in ACTIONS: raise ValueError('Neplatná operácia.')
-    exe=powershell()
-    command=r"""
-$ErrorActionPreference='Stop'
-try {
-    $s=Get-MpComputerStatus -ErrorAction Stop
-    if ($null -eq $s -or -not $s.AMServiceEnabled -or -not $s.AntivirusEnabled -or $s.AMRunningMode -ne 'Normal') {
-        throw 'Microsoft Defender nie je aktivny v normalnom rezime. Skontrolujte Zabezpecenie Windows.'
-    }
-    Write-Host 'Microsoft Defender: operacia prebieha...'
-    """+ACTIONS[action]+r"""
-    Write-Host 'Prikaz Defendera sa dokoncil. Vysledky a pripadne hrozby overte v Zabezpeceni Windows.'
-} catch {
-    Write-Host ('Operacia sa nepodarila: '+$_.Exception.Message) -ForegroundColor Red
-}
-Read-Host 'Stlacte Enter na zatvorenie okna'
-"""
-    # Only the OS-owned PowerShell process is elevated, after explicit user consent.
-    shell=ctypes.windll.shell32.ShellExecuteW
-    shell.argtypes=[ctypes.c_void_p,ctypes.c_wchar_p,ctypes.c_wchar_p,ctypes.c_wchar_p,ctypes.c_wchar_p,ctypes.c_int]
-    shell.restype=ctypes.c_void_p
-    result=shell(None,'runas',exe,'-NoLogo -NoProfile -EncodedCommand '+encoded(command),str(Path(exe).parent),1)
-    if not result or result<=32: raise RuntimeError('Operácia nebola spustená. Možno bolo zamietnuté potvrdenie správcu.')
-
 def open_security():
     if os.name!='nt': raise RuntimeError('Zabezpečenie Windows nie je dostupné.')
     os.startfile('windowsdefender:')
