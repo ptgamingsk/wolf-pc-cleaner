@@ -6,15 +6,12 @@ import threading
 import time
 import queue
 import ctypes
-from ctypes import wintypes
-import re
-import socket
-import subprocess
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, messagebox
 import wolf_update
 import wolf_defender
+import wolf_network_ui
 
 BG='#101412'; PANEL='#1a211e'; GREEN='#92ed35'; TEXT='#e8eee8'; MUTED='#a4b2a7'
 MIN_AGE=24*3600
@@ -145,138 +142,6 @@ def drives():
                 if ctypes.windll.kernel32.GetDriveTypeW(ctypes.c_wchar_p(path))==3: yield path
     else: yield '/'
 
-def system_executable(name):
-    if os.name != 'nt':
-        raise OSError('Táto funkcia je určená pre Windows 10/11.')
-    # Use the Windows system directory, never executable names from PATH.
-    directory=ctypes.create_unicode_buffer(32768)
-    length=ctypes.windll.kernel32.GetSystemDirectoryW(directory,len(directory))
-    if not length or length>=len(directory):
-        raise OSError('Nepodarilo sa zistiť systémový priečinok Windows.')
-    return str(Path(directory.value)/name)
-
-def network_command(name, *args):
-    exe=system_executable(name)
-    return subprocess.run([exe,*args],capture_output=True,timeout=10,
-                          creationflags=subprocess.CREATE_NO_WINDOW,check=False)
-
-def diagnose_network():
-    # Five independent IPv4 ICMP samples. TTL distinguishes echo replies from
-    # local unreachable messages; the timing expression is language independent.
-    replies=0; samples=[]
-    for _ in range(5):
-        result=network_command('ping.exe','-4','-n','1','-w','1000','1.1.1.1')
-        for line in result.stdout.splitlines():
-            if not re.search(rb'\bTTL\s*=',line,re.IGNORECASE):
-                continue
-            replies+=1
-            timing=re.search(rb'([=<])\s*(\d+)\s*ms\b',line,re.IGNORECASE)
-            if timing:
-                samples.append(float(timing[2]))
-            break
-    loss=100*(5-replies)//5
-    lines=[f'Ping 1.1.1.1: {replies}/5 odpovedí • bez odpovede: {loss} %']
-    if samples:
-        lines.append(f'Priemerná odozva (približne): {sum(samples)/len(samples):.1f} ms')
-        if len(samples)>1:
-            lines.append(f'Rozpätie odozvy: {max(samples)-min(samples):.0f} ms')
-    else:
-        lines.append('Odozvu sa nepodarilo zmerať.')
-    try:
-        with socket.create_connection(('1.1.1.1',443),timeout=3):
-            tcp=True
-    except OSError:
-        tcp=False
-    lines.append('TCP port 443 (1.1.1.1): '+('dostupný' if tcp else 'bez spojenia'))
-    try:
-        socket.getaddrinfo('www.microsoft.com',443,type=socket.SOCK_STREAM)
-        dns=True
-    except OSError:
-        dns=False
-    lines.append('Preklad DNS (www.microsoft.com): '+('funguje' if dns else 'nepodaril sa'))
-    lines.append('')
-    if loss:
-        lines.append('ICMP môže byť filtrované. Výpadky pingu samy osebe nepotvrdzujú problém internetu.')
-    if not dns and tcp:
-        lines.append('Možný problém DNS. Skús vyčistiť DNS cache a test zopakovať.')
-    if not tcp:
-        lines.append('Skontroluj pripojenie, router a prípadnú VPN. Tento test používa jediný cieľ.')
-    lines.append('Hry a stream: použi LAN, pozastav veľké sťahovania a sleduj stratené snímky v OBS. Krátky test nemeria rýchlosť ani stabilitu dlhého streamu.')
-    return '\n'.join(lines)
-
-def elevated_flush_dns():
-    # Elevate only the trusted Windows executable with fixed arguments.
-    exe=system_executable('ipconfig.exe')
-    class ShellExecuteInfo(ctypes.Structure):
-        _fields_=[
-            ('cbSize',wintypes.DWORD),('fMask',wintypes.ULONG),
-            ('hwnd',wintypes.HWND),('lpVerb',wintypes.LPCWSTR),
-            ('lpFile',wintypes.LPCWSTR),('lpParameters',wintypes.LPCWSTR),
-            ('lpDirectory',wintypes.LPCWSTR),('nShow',ctypes.c_int),
-            ('hInstApp',wintypes.HINSTANCE),('lpIDList',ctypes.c_void_p),
-            ('lpClass',wintypes.LPCWSTR),('hkeyClass',wintypes.HKEY),
-            ('dwHotKey',wintypes.DWORD),('hIcon',wintypes.HANDLE),
-            ('hProcess',wintypes.HANDLE)]
-    shell=ctypes.WinDLL('shell32',use_last_error=True)
-    kernel=ctypes.WinDLL('kernel32',use_last_error=True)
-    ole=ctypes.WinDLL('ole32')
-    ole.CoInitializeEx.argtypes=[ctypes.c_void_p,wintypes.DWORD]
-    ole.CoInitializeEx.restype=ctypes.c_long
-    ole.CoUninitialize.argtypes=[]
-    ole.CoUninitialize.restype=None
-    shell.ShellExecuteExW.argtypes=[ctypes.POINTER(ShellExecuteInfo)]
-    shell.ShellExecuteExW.restype=wintypes.BOOL
-    kernel.WaitForSingleObject.argtypes=[wintypes.HANDLE,wintypes.DWORD]
-    kernel.WaitForSingleObject.restype=wintypes.DWORD
-    kernel.GetExitCodeProcess.argtypes=[wintypes.HANDLE,ctypes.POINTER(wintypes.DWORD)]
-    kernel.GetExitCodeProcess.restype=wintypes.BOOL
-    kernel.CloseHandle.argtypes=[wintypes.HANDLE]
-    kernel.CloseHandle.restype=wintypes.BOOL
-    initialized=ole.CoInitializeEx(None,0x2|0x4)
-    if initialized<0:
-        raise OSError('Nepodarilo sa inicializovať požiadavku na oprávnenia správcu.')
-    info=ShellExecuteInfo()
-    info.cbSize=ctypes.sizeof(info)
-    info.fMask=0x40|0x100|0x400  # retain process handle, synchronous launch, no extra error UI
-    info.lpVerb='runas'
-    info.lpFile=exe
-    info.lpParameters='/flushdns'
-    info.lpDirectory=str(Path(exe).parent)
-    info.nShow=0
-    try:
-        if not shell.ShellExecuteExW(ctypes.byref(info)):
-            error=ctypes.get_last_error()
-            if error==1223:
-                return None
-            raise OSError(f'Windows nepovolil spustenie čistenia DNS (kód {error}).')
-        if not info.hProcess:
-            raise OSError('Windows neposkytol výsledok čistenia DNS.')
-        wait=kernel.WaitForSingleObject(info.hProcess,30000)
-        if wait==0x102:
-            raise OSError('Čistenie DNS ešte neskončilo; výsledok nie je potvrdený.')
-        if wait!=0:
-            raise OSError('Nepodarilo sa počkať na dokončenie čistenia DNS.')
-        code=wintypes.DWORD()
-        if not kernel.GetExitCodeProcess(info.hProcess,ctypes.byref(code)):
-            raise OSError('Nepodarilo sa overiť výsledok čistenia DNS.')
-        return code.value
-    finally:
-        if info.hProcess:
-            kernel.CloseHandle(info.hProcess)
-        ole.CoUninitialize()
-
-def flush_dns():
-    system_executable('ipconfig.exe')  # reject unsupported systems first
-    if ctypes.windll.shell32.IsUserAnAdmin():
-        code=network_command('ipconfig.exe','/flushdns').returncode
-    else:
-        code=elevated_flush_dns()
-    if code is None:
-        return 'Čistenie DNS bolo zrušené. Oprávnenia správcu neboli udelené.'
-    if code:
-        raise OSError(f'Windows odmietol vyčistenie DNS (kód {code}).')
-    return 'DNS cache bola vyčistená. Windows ju automaticky obnoví podľa potreby. Zopakuj diagnostiku. Táto operácia nezvyšuje rýchlosť linky.'
-
 class App(tk.Tk):
     def __init__(self):
         super().__init__(); self.title(f'PTGamingSK | WOLF PC Cleaner {wolf_update.VERSION}'); self.geometry('930x760'); self.minsize(750,620); self.configure(bg=BG)
@@ -309,52 +174,13 @@ class App(tk.Tk):
         label(self,'Iba vybrané používateľské cache a dočasné súbory. Bez registra, hesiel a histórie prehliadania.',10,MUTED).pack(anchor='w',padx=24,pady=(0,12))
         self.refresh_disks(); self.after(100,self.poll); self.after(900,lambda: self.start_update(False)); self.protocol("WM_DELETE_WINDOW",self.close_window)
     def show_network(self):
-        if self.busy or self.update_pending: return
+        if self.busy or self.update_pending:
+            return
         if self.netwin is not None:
-            self.netwin.lift(); return
-        win=tk.Toplevel(self); self.netwin=win
-        win.title('WOLF Internet Optimizer'); win.geometry('660x490'); win.minsize(480,380)
-        win.configure(bg=BG); win.transient(self); win.grab_set()
-        tk.Label(win,text='WOLF INTERNET OPTIMIZER',bg=BG,fg=GREEN,font=('Segoe UI',20,'bold'),anchor='w').pack(fill='x',padx=20,pady=(18,4))
-        tk.Label(win,text='Diagnostika a bezpečná údržba pripojenia',bg=BG,fg=MUTED,font=('Segoe UI',10),anchor='w').pack(fill='x',padx=20,pady=(0,12))
-        row=tk.Frame(win,bg=BG); row.pack(fill='x',padx=20,pady=(0,12))
-        frame=tk.Frame(win,bg=PANEL); frame.pack(fill='both',expand=True,padx=20,pady=(0,10))
-        output=tk.Text(frame,bg=PANEL,fg=TEXT,insertbackground=GREEN,font=('Segoe UI',11),wrap='word',relief='flat',padx=12,pady=12)
-        scroll=ttk.Scrollbar(frame,orient='vertical',command=output.yview)
-        output.config(yscrollcommand=scroll.set); output.pack(side='left',fill='both',expand=True); scroll.pack(side='right',fill='y')
-        def write(text):
-            output.config(state='normal'); output.delete('1.0','end'); output.insert('end',text); output.config(state='disabled')
-        write('Spusti diagnostiku alebo vyčisti DNS cache pri problémoch s načítavaním stránok. Test odošle päť pingov na 1.1.1.1, overí TCP a preklad DNS. Bez automatických zmien nastavení siete.')
-        pending=queue.Queue(); running=False
-        def poll_network():
-            nonlocal running
-            if self.netwin is not win: return
-            try:
-                result=pending.get_nowait()
-            except queue.Empty:
-                self.after(100,poll_network); return
-            running=False; write(result)
-            for btn in (testbtn,dnsbtn): btn.config(state='normal')
-        def run(fn):
-            nonlocal running
-            if running: return
-            running=True
-            for btn in (testbtn,dnsbtn): btn.config(state='disabled')
-            write('Pracujem…')
-            def worker():
-                try: pending.put(fn())
-                except Exception as e: pending.put('Operácia zlyhala: '+str(e))
-            threading.Thread(target=worker,daemon=True).start()
-            self.after(100,poll_network)
-        def confirm_dns():
-            if messagebox.askyesno('Čistenie DNS','Vyčistiť dočasnú DNS cache Windows? Windows môže zobraziť potvrdenie UAC iba pre túto operáciu. Nastavenia DNS serverov sa nezmenia.',parent=win):
-                run(flush_dns)
-        testbtn=tk.Button(row,text='Otestovať pripojenie',command=lambda: run(diagnose_network),bg=GREEN,fg=BG,relief='flat',padx=12,pady=8,font=('Segoe UI',10,'bold')); testbtn.pack(side='left')
-        dnsbtn=tk.Button(row,text='Vyčistiť DNS cache',command=confirm_dns,bg='#303932',fg=TEXT,relief='flat',padx=12,pady=8,font=('Segoe UI',10)); dnsbtn.pack(side='left',padx=8)
-        tk.Label(win,text='Bez zmien registra, adaptéra, firewallu alebo DNS serverov.',bg=BG,fg=MUTED,wraplength=440,justify='left').pack(anchor='w',padx=20,pady=(0,14))
-        def close():
-            self.netwin=None; win.destroy()
-        win.protocol('WM_DELETE_WINDOW',close)
+            self.netwin.lift()
+            return
+        self.netwin = wolf_network_ui.NetworkWindow(self, store=False)
+
     def close_window(self):
         if self.update_pending:
             messagebox.showinfo('Aktualizácia','Prebieha sťahovanie aktualizácie. Po dokončení sa aplikácia reštartuje.'); return
