@@ -133,6 +133,28 @@ class WindowsReadOnlyTests(unittest.TestCase):
         if active and active['hardware']:
             self.assertIsInstance(network.windows.static_ipv4_dns(active['guid']), list)
 
+    def test_public_https_download_and_upload(self):
+        import socket
+
+        stop = threading.Event()
+        for direction in ('download', 'upload'):
+            with self.subTest(direction=direction):
+                try:
+                    result = network.measure_transfer(stop, direction, 256 * 1024)
+                except (socket.gaierror, TimeoutError, ConnectionError) as error:
+                    self.skipTest(f'The runner could not reach the Cloudflare endpoint: {error}')
+                self.assertEqual(result['bytes'], 256 * 1024)
+                self.assertGreater(result['mbps'], 0)
+
+    def test_public_resolvers(self):
+        for provider, servers in network.PROVIDERS.items():
+            with self.subTest(provider=provider):
+                try:
+                    result = network.dns_query(servers[0], 'www.ietf.org')
+                except (TimeoutError, ConnectionError) as error:
+                    self.skipTest(f'The runner could not reach {provider} on UDP/53: {error}')
+                self.assertGreaterEqual(result, 0)
+
     def test_dashboard_opens_in_three_languages(self):
         import tkinter as tk
         from wolf_network_ui import LANGUAGES, NetworkWindow, PAGES
