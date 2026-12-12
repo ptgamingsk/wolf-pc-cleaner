@@ -237,6 +237,7 @@ def ping(target):
 def change_ipv4_dns(adapter, new_server=None):
     """Run only the scoped IPv4 DNS operation, resolving the GUID again after UAC."""
     import ipaddress
+    import json
     import uuid
 
     guid = str(uuid.UUID(adapter['guid']))
@@ -245,7 +246,7 @@ def change_ipv4_dns(adapter, new_server=None):
     else:
         address = str(ipaddress.IPv4Address(new_server))
         arguments = f"'source=static', 'address={address}', 'validate=yes'"
-    expected = ','.join(f"'{ipaddress.ip_address(ip)}'" for ip in adapter['dns'])
+    expected = base64.b64encode(json.dumps(adapter['dns']).encode('ascii')).decode('ascii')
     script = f"""
 $ErrorActionPreference = 'Stop'
 $env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules')
@@ -254,7 +255,8 @@ try {{
     if (@($adapter).Count -ne 1 -or !$adapter.HardwareInterface) {{ exit 2 }}
     $current = @(Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex |
         ForEach-Object {{ $_.ServerAddresses }} | Where-Object {{ $_ }})
-    if (($current -join ',') -ne (@({expected}) -join ',')) {{ exit 3 }}
+    $previous = [Text.Encoding]::ASCII.GetString([Convert]::FromBase64String('{expected}')) | ConvertFrom-Json
+    if (($current -join ',') -ne (@($previous) -join ',')) {{ exit 3 }}
     $argsForNetsh = @('interface', 'ipv4', 'set', 'dnsservers', "name=$($adapter.ifIndex)", {arguments})
     & ([IO.Path]::Combine([Environment]::SystemDirectory, 'netsh.exe')) @argsForNetsh
     exit $LASTEXITCODE

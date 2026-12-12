@@ -96,6 +96,7 @@ class NetworkWindow(tk.Toplevel):
         self.results = {}
         self.samples = {}
         self.target_by_page = {}
+        self.measured_targets = {}
         self.operation = None
         self.stop_event = threading.Event()
         self.status_key = None
@@ -298,6 +299,7 @@ class NetworkWindow(tk.Toplevel):
                 messagebox.showerror(self.t('error'), self.t('invalid_target'), parent=self)
                 return
             self.target_by_page[page] = target
+            self.measured_targets[page] = target
         if page == 'boost':
             self.plan = None
             self.manual_hint = None
@@ -528,7 +530,7 @@ class NetworkWindow(tk.Toplevel):
         if self.page == 'live':
             points = list(self.samples.get('live', {}).get('ping', ()))
             if points:
-                return self.ping_text({'target': self.target_by_page['live'], **net.ping_summary(points)})
+                return self.ping_text({'target': self.measured_targets['live'], **net.ping_summary(points)})
         if self.page == 'boost':
             return self.boost_text(result or {})
         if result is None:
@@ -561,7 +563,7 @@ class NetworkWindow(tk.Toplevel):
                    for page, data in self.samples.items()}
         report = {'schema': 1, 'app_version': '1.5.0', 'timestamp_utc': net.utc_now(),
                   'results': self.results, 'recent_samples': samples,
-                  'sample_targets': self.target_by_page}
+                  'sample_targets': self.measured_targets}
         try:
             net.atomic_json(Path(file), report)
         except (OSError, ValueError) as error:
