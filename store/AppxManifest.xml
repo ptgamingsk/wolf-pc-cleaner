@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities" IgnorableNamespaces="uap rescap">
-  <Identity Name="PTGamingSK.WOLFPCCleaner" Publisher="CN=F4334CCE-7BBC-4D32-9326-48FF002AE6E2" Version="1.4.0.0" ProcessorArchitecture="x64"/>
+  <Identity Name="PTGamingSK.WOLFPCCleaner" Publisher="CN=F4334CCE-7BBC-4D32-9326-48FF002AE6E2" Version="1.5.0.0" ProcessorArchitecture="x64"/>
   <Properties><DisplayName>WOLF PC Cleaner</DisplayName><PublisherDisplayName>PTGamingSK</PublisherDisplayName><Logo>Assets\StoreLogo.png</Logo><Description>Čistenie dočasných súborov a diagnostika pripojenia.</Description></Properties>
   <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0"/></Dependencies>
   <Resources><Resource Language="sk-SK"/></Resources>
